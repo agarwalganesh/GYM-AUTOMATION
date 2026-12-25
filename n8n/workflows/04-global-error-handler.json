@@ -1,0 +1,49 @@
+{
+  "name": "VyayamOS - 04 Global Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "error-trigger",
+      "name": "Global Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nconst exec = err.execution || {};\nconst wf = err.workflow || {};\nconst rawInput = JSON.stringify(exec?.error?.context || exec?.data || {}).slice(0, 600);\nconst slugMatch = rawInput.match(/\"(?:gym_)?slug\"\\s*:\\s*\"([^\"]+)\"/);\n\nreturn [{\n  json: {\n    gym_slug: slugMatch ? slugMatch[1] : 'unknown_tenant',\n    workflow_name: wf.name || 'unknown_workflow',\n    error_message: exec?.error?.message || 'Unhandled n8n workflow error',\n    failed_payload: rawInput,\n    timestamp_ist: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })\n  }\n}];"
+      },
+      "id": "extract-error-ctx",
+      "name": "Extract Tenant & Failure Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AGENCY_ALERT_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { text: `🚨 *VyayamOS Workflow Failure*\\n• *Gym:* ${$json.gym_slug}\\n• *Workflow:* ${$json.workflow_name}\\n• *Error:* ${$json.error_message}\\n• *Time (IST):* ${$json.timestamp_ist}\\n• *Payload:* \\`\\`\\`${$json.failed_payload}\\`\\`\\`` } }}",
+        "options": {}
+      },
+      "id": "alert-agency-admin",
+      "name": "Alert Agency Admin (Slack/WhatsApp)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [740, 300]
+    }
+  ],
+  "connections": {
+    "Global Error Trigger": {
+      "main": [[{ "node": "Extract Tenant & Failure Context", "type": "main", "index": 0 }]]
+    },
+    "Extract Tenant & Failure Context": {
+      "main": [[{ "node": "Alert Agency Admin (Slack/WhatsApp)", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  }
+}

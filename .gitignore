@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Next.js
+.next/
+out/
+build/
+
+# Python / FastAPI
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.deepeval/
+*.db
+*.sqlite3
+
+# Env & Secrets
+.env
+.env*.local
+
+# Misc
+.DS_Store
+*.log
+tsconfig.tsbuildinfo

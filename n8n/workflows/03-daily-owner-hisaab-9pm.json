@@ -1,0 +1,92 @@
+{
+  "name": "VyayamOS - 03 Daily Owner Hisaab (9 PM IST)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 21 * * *"
+            }
+          ]
+        }
+      },
+      "id": "cron-9pm",
+      "name": "Schedule 9:00 PM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.FASTAPI_BASE_URL + '/api/v1/internal/n8n/daily-summary' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Internal-API-Key",
+              "value": "={{ $env.N8N_INTERNAL_API_KEY }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "get-summary",
+      "name": "Fetch Per-Gym Daily Metrics",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const formatInr = (paise) => '₹' + (paise / 100).toLocaleString('en-IN');\nreturn $input.all().map(item => {\n  const g = item.json;\n  const msg = [\n    `📊 *Daily Hisaab — ${g.gym_name}* (${g.local_date})`,\n    ``,\n    `💰 *Total Collected:* ${formatInr(g.total_collected_paise)}`,\n    `   • Cash: ${formatInr(g.cash_paise)}`,\n    `   • UPI (UTR Verified): ${formatInr(g.upi_paise)}`,\n    `   • Razorpay: ${formatInr(g.razorpay_paise)}`,\n    ``,\n    `🧾 *Pending Baaki:* ${formatInr(g.total_pending_due_paise)}`,\n    `🏋️ *Check-ins:* ${g.checkins_count} | 🔥 *New Leads:* ${g.new_leads_count}`\n  ].join('\\n');\n  return { json: { ...g, formatted_report: msg } };\n});"
+      },
+      "id": "format-hisaab",
+      "name": "Format INR Daily Hisaab",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/v21.0/' + $env.WHATSAPP_PHONE_NUMBER_ID + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.WHATSAPP_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { messaging_product: 'whatsapp', to: $json.owner_phone, type: 'text', text: { body: $json.formatted_report } } }}",
+        "options": {}
+      },
+      "id": "send-owner-wa",
+      "name": "Send WhatsApp to Gym Owner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 300]
+    }
+  ],
+  "connections": {
+    "Schedule 9:00 PM IST": {
+      "main": [[{ "node": "Fetch Per-Gym Daily Metrics", "type": "main", "index": 0 }]]
+    },
+    "Fetch Per-Gym Daily Metrics": {
+      "main": [[{ "node": "Format INR Daily Hisaab", "type": "main", "index": 0 }]]
+    },
+    "Format INR Daily Hisaab": {
+      "main": [[{ "node": "Send WhatsApp to Gym Owner", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata",
+    "errorWorkflow": "VyayamOS - 04 Global Error Handler"
+  }
+}

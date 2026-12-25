@@ -1,0 +1,150 @@
+{
+  "name": "VyayamOS - 02 Batched Multi-Tenant Expiry Reminders (9 AM IST)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "cron-9am",
+      "name": "Schedule 9:00 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.FASTAPI_BASE_URL + '/api/v1/internal/n8n/due-reminders' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Internal-API-Key",
+              "value": "={{ $env.N8N_INTERNAL_API_KEY }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fetch-due",
+      "name": "Fetch T-3 & T-0 Members",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "batchSize": 5,
+        "options": {}
+      },
+      "id": "split-batches",
+      "name": "SplitInBatches (5 per wave)",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "amount": "={{ Math.floor(Math.random() * 4) + 2 }}",
+        "unit": "seconds"
+      },
+      "id": "jitter-wait",
+      "name": "Anti-Ban Jitter Wait (2-5s)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [860, 240]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://graph.facebook.com/v21.0/' + ($json.whatsapp_phone_number_id || $env.WHATSAPP_PHONE_NUMBER_ID) + '/messages' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.WHATSAPP_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { messaging_product: 'whatsapp', to: $json.phone, type: 'template', template: { name: 'membership_renewal_reminder', language: { code: 'en' }, components: [{ type: 'body', parameters: [{ type: 'text', text: $json.full_name }, { type: 'text', text: $json.gym_name }, { type: 'text', text: String($json.days_remaining) }, { type: 'text', text: $json.expiry_date }] }] } } }}",
+        "options": {}
+      },
+      "id": "send-template",
+      "name": "Send WhatsApp Template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1080, 240]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ids = $items('SplitInBatches (5 per wave)').map(i => i.json.member_id).filter(Boolean);\nreturn [{ json: { member_ids: ids } }];"
+      },
+      "id": "collect-ids",
+      "name": "Collect Reminded Member IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [860, 460]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.FASTAPI_BASE_URL + '/api/v1/internal/n8n/mark-reminded' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Internal-API-Key",
+              "value": "={{ $env.N8N_INTERNAL_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { member_ids: $json.member_ids } }}",
+        "options": {}
+      },
+      "id": "mark-reminded",
+      "name": "Mark Reminded in FastAPI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1100, 460]
+    }
+  ],
+  "connections": {
+    "Schedule 9:00 AM IST": {
+      "main": [[{ "node": "Fetch T-3 & T-0 Members", "type": "main", "index": 0 }]]
+    },
+    "Fetch T-3 & T-0 Members": {
+      "main": [[{ "node": "SplitInBatches (5 per wave)", "type": "main", "index": 0 }]]
+    },
+    "SplitInBatches (5 per wave)": {
+      "main": [
+        [{ "node": "Collect Reminded Member IDs", "type": "main", "index": 0 }],
+        [{ "node": "Anti-Ban Jitter Wait (2-5s)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Anti-Ban Jitter Wait (2-5s)": {
+      "main": [[{ "node": "Send WhatsApp Template", "type": "main", "index": 0 }]]
+    },
+    "Send WhatsApp Template": {
+      "main": [[{ "node": "SplitInBatches (5 per wave)", "type": "main", "index": 0 }]]
+    },
+    "Collect Reminded Member IDs": {
+      "main": [[{ "node": "Mark Reminded in FastAPI", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata",
+    "errorWorkflow": "VyayamOS - 04 Global Error Handler"
+  }
+}

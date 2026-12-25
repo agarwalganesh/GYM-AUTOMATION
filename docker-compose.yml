@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vyayam
+      POSTGRES_PASSWORD: vyayam_secret_password
+      POSTGRES_DB: vyayamos
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  fastapi:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://vyayam:vyayam_secret_password@postgres:5432/vyayamos
+      N8N_INTERNAL_API_KEY: ${N8N_INTERNAL_API_KEY:-vyayam_n8n_internal_secret}
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+
+  n8n:
+    image: n8nio/n8n:latest
+    restart: unless-stopped
+    environment:
+      GENERIC_TIMEZONE: Asia/Kolkata
+      TZ: Asia/Kolkata
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-change_this_to_a_32_char_secret}
+      FASTAPI_BASE_URL: http://fastapi:8000
+      N8N_INTERNAL_API_KEY: ${N8N_INTERNAL_API_KEY:-vyayam_n8n_internal_secret}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      AGENCY_ALERT_WEBHOOK_URL: ${AGENCY_ALERT_WEBHOOK_URL:-}
+    ports:
+      - "5678:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/home/node/workflows:ro
+    depends_on:
+      - fastapi
+
+volumes:
+  pgdata:
+  n8n_data:
