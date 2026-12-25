@@ -1,0 +1,11 @@
+/.git/
+/node_modules/
+/.next/
+/backend/
+/n8n/
+/supabase/
+/docker-compose.yml
+/.deepeval/
+/.pytest_cache/
+*.db
+.env*.local
