@@ -197,13 +197,28 @@ export async function dispatchWhatsAppMessage(params: {
     params.mode ??
     (process.env.WHATSAPP_MODE?.toUpperCase() === "LIVE" ? "LIVE" : "SANDBOX");
 
+  const publicBaseUrl =
+    process.env.NEXT_PUBLIC_APP_URL &&
+    !process.env.NEXT_PUBLIC_APP_URL.includes("localhost")
+      ? process.env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, "")
+      : process.env.VERCEL_PROJECT_PRODUCTION_URL
+        ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+        : process.env.VERCEL_URL
+          ? `https://${process.env.VERCEL_URL}`
+          : "https://gym-automation-amber.vercel.app";
+
+  const resolvedMediaLink =
+    params.mediaUrl && params.mediaUrl.startsWith("/")
+      ? `${publicBaseUrl}${params.mediaUrl}`
+      : params.mediaUrl;
+
   const toDigits = params.toPhone.replace(/[^\d]/g, "");
-  const simulatedPayload: Record<string, unknown> = params.mediaUrl
+  const simulatedPayload: Record<string, unknown> = resolvedMediaLink
     ? {
         messaging_product: "whatsapp",
         to: toDigits,
         type: "image",
-        image: { link: params.mediaUrl, caption: params.body },
+        image: { link: resolvedMediaLink, caption: params.body },
       }
     : {
         messaging_product: "whatsapp",
@@ -229,13 +244,12 @@ export async function dispatchWhatsAppMessage(params: {
 
   const token = process.env.WHATSAPP_TOKEN ?? process.env.WHATSAPP_ACCESS_TOKEN;
   const phoneId = process.env.WHATSAPP_PHONE_ID ?? process.env.WHATSAPP_PHONE_NUMBER_ID;
-
-  if (
-    activeMode === "SANDBOX" ||
+  const isPlaceholderToken =
     !token ||
-    !phoneId ||
-    token.startsWith("EAAG")
-  ) {
+    token.includes("your_meta_cloud_api_token") ||
+    token === "EAAG...";
+
+  if (activeMode === "SANDBOX" || isPlaceholderToken || !phoneId) {
     return {
       status: "SIMULATED",
       deliveryMode: "SANDBOX",
@@ -245,7 +259,7 @@ export async function dispatchWhatsAppMessage(params: {
   }
 
   const payload =
-    params.useTemplate && params.templateName
+    params.useTemplate && params.templateName && params.templateParams?.length
       ? {
           messaging_product: "whatsapp",
           to: toDigits,
