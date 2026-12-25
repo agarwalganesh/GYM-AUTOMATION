@@ -73,6 +73,7 @@ export interface Member {
   leadSource?: string | null;
   leadNotes?: string | null;
   promisedDueDate?: string | null;
+  lastReminderDate?: string | null;
   stillDuePaise: number;
   isDemoRecord: boolean;
   createdAt: string;
@@ -152,18 +153,24 @@ export interface WhatsAppMessage {
   gymId: string;
   memberId?: string | null;
   phone: string;
+  recipientRole?: "OWNER" | "MEMBER" | "LEAD";
+  recipientName?: string;
   direction: "INBOUND" | "OUTBOUND";
-  messageType: "TEXT" | "TEMPLATE" | "INTERACTIVE";
+  messageType: "TEXT" | "TEMPLATE" | "INTERACTIVE" | "IMAGE";
   templateName?: string | null;
   body: string;
+  mediaUrl?: string | null;
+  deliveryMode?: "SANDBOX" | "LIVE";
   deliveryStatus:
     | "QUEUED"
     | "SENT"
     | "DELIVERED"
     | "READ"
     | "FAILED"
-    | "FALLBACK_MANUAL";
+    | "FALLBACK_MANUAL"
+    | "SIMULATED";
   reminderStage?: string | null;
+  payloadJson?: Record<string, unknown>;
   isDemoRecord?: boolean;
   createdAt: string;
 }
@@ -191,6 +198,7 @@ export interface NeedsYouTask {
 
 export interface DashboardPayload {
   gym: Gym;
+  whatsappMode: "SANDBOX" | "LIVE";
   kpis: {
     collectedTodayPaise: number;
     todayCashPaise: number;

@@ -180,3 +180,24 @@ class AuditLog(Base):
     reason = Column(Text, nullable=False)
     metadata_json = Column(JSON, nullable=False, default=dict)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class WhatsAppOutboxLog(Base):
+    __tablename__ = "whatsapp_outbox_logs"
+    __table_args__ = (
+        Index("ix_wa_outbox_gym_created", "gym_id", "created_at"),
+    )
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    gym_id = Column(String(36), ForeignKey("gyms.id", ondelete="CASCADE"), nullable=False, index=True)
+    recipient_role = Column(String(20), nullable=False)  # OWNER | MEMBER | LEAD
+    recipient_name = Column(String(120), nullable=False)
+    recipient_phone = Column(String(20), nullable=False)
+    message_type = Column(String(40), nullable=False)  # DAILY_HISAAB | DUE_REMINDER | EXPIRY_REMINDER | LEAD_AUTOREPLY
+    body = Column(Text, nullable=False)
+    media_url = Column(String(255), nullable=True)  # e.g. /assets/phonepe-qr.jpg
+    delivery_mode = Column(String(16), nullable=False, default="SANDBOX")  # SANDBOX | LIVE
+    status = Column(String(24), nullable=False, default="SIMULATED")
+    meta_message_id = Column(String(128), nullable=True)
+    payload_json = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)

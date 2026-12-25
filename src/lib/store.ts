@@ -53,6 +53,19 @@ interface StoreState {
   auditLogs: AuditLog[];
   processedWebhooks: Map<string, { provider: string; eventId: string; processedAt: string }>;
   reminderDispatchLog: Set<string>; // `${gymId}:${memberId}:${planEndDate}:${stage}`
+  whatsappMode: "SANDBOX" | "LIVE";
+}
+
+/**
+ * Strips spaces, +, -, and leading 0; auto-prepends 91 for 10-digit Indian numbers.
+ */
+export function normalizeIndianPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length === 10) return `+91${digits}`;
+  if (digits.length === 11 && digits.startsWith("0")) return `+91${digits.slice(1)}`;
+  if (digits.length === 12 && digits.startsWith("91")) return `+${digits}`;
+  if (digits.length >= 10 && digits.length <= 15) return `+${digits}`;
+  throw new Error(`Invalid Indian mobile number: ${raw}`);
 }
 
 const globalForStore = globalThis as unknown as { __vyayamStore?: StoreState };
@@ -63,20 +76,28 @@ function initStore(): StoreState {
   }
 
   const demoGymId = "11111111-1111-4111-8111-111111111111";
+  const envOwnerPhone = process.env.OWNER_WHATSAPP_NUMBER ?? "919826000001";
+  let ownerPhone = "+919826000001";
+  try {
+    ownerPhone = normalizeIndianPhone(envOwnerPhone);
+  } catch {
+    ownerPhone = "+919826000001";
+  }
+
   const demoGym: Gym = {
     id: demoGymId,
-    name: "Iron Temple Fitness",
-    slug: "iron-temple-bhopal",
+    name: "Iron Pulse Fitness (Demo Gym)",
+    slug: "iron-pulse-fitness",
     city: "Bhopal",
     country: "India",
-    fullAddress: "B-14, MP Nagar Zone 2, Bhopal, MP 462011",
+    fullAddress: "2nd Floor, MP Nagar Zone 2, Bhopal, MP 462011",
     timezone: "Asia/Kolkata",
     gstin: "23AABCU9603R1ZM",
-    upiId: "irontemple@okicici",
-    upiPayeeName: "Iron Temple Fitness",
-    ownerName: "Rajveer Singh",
-    ownerPhone: "+919826000001",
-    ownerEmail: "rajveer@irontemple.in",
+    upiId: "ganeshagarwal@ybl",
+    upiPayeeName: "GANESH AGARWAL",
+    ownerName: "Ganesh Agarwal",
+    ownerPhone,
+    ownerEmail: "ganesh@ironpulse.in",
     openingHours: "5:30 AM - 10:30 PM",
     brandColor: "#f97316",
     tagline: "Strength • Discipline • Zero Leakages",
@@ -98,6 +119,8 @@ function initStore(): StoreState {
     auditLogs: [...bundle.auditLogs],
     processedWebhooks: new Map(),
     reminderDispatchLog: new Set(),
+    whatsappMode:
+      process.env.WHATSAPP_MODE?.toUpperCase() === "LIVE" ? "LIVE" : "SANDBOX",
   };
 
   globalForStore.__vyayamStore = state;
@@ -108,6 +131,15 @@ export function getStore(): StoreState {
   return initStore();
 }
 
+export function getWhatsAppMode(): "SANDBOX" | "LIVE" {
+  return getStore().whatsappMode;
+}
+
+export function setWhatsAppMode(mode: "SANDBOX" | "LIVE"): "SANDBOX" | "LIVE" {
+  getStore().whatsappMode = mode;
+  return mode;
+}
+
 export function listGyms(): Gym[] {
   return [...getStore().gyms].sort((a, b) =>
     a.createdAt < b.createdAt ? 1 : -1
@@ -115,7 +147,13 @@ export function listGyms(): Gym[] {
 }
 
 export function getGymBySlug(slug: string): Gym | null {
-  return getStore().gyms.find((g) => g.slug === slug) ?? null;
+  const gyms = getStore().gyms;
+  const exact = gyms.find((g) => g.slug === slug);
+  if (exact) return exact;
+  if (slug === "iron-temple-bhopal") {
+    return gyms.find((g) => g.slug === "iron-pulse-fitness") ?? gyms[0] ?? null;
+  }
+  return null;
 }
 
 export function getGymById(id: string): Gym | null {
@@ -467,6 +505,7 @@ export function getGymDashboard(slug: string): DashboardPayload | null {
 
   return {
     gym,
+    whatsappMode: store.whatsappMode,
     kpis: {
       collectedTodayPaise,
       todayCashPaise,
@@ -510,8 +549,9 @@ export function enrollMember(params: {
   );
   if (!plan) throw new Error("Membership plan not found");
 
+  const normalizedPhone = normalizeIndianPhone(params.phone);
   const duplicatePhone = store.members.find(
-    (m) => m.gymId === params.gymId && m.phone === params.phone.trim()
+    (m) => m.gymId === params.gymId && m.phone === normalizedPhone
   );
   if (duplicatePhone) {
     throw new Error("A member with this phone number already exists in this gym");
@@ -528,7 +568,13 @@ export function enrollMember(params: {
         p.status !== "VOIDED"
     );
     if (existingUtr) {
-      throw new Error("Duplicate UTR: This 12-digit UTR has already been recorded");
+      const existingOwner =
+        store.members.find((m) => m.id === existingUtr.memberId)?.fullName ??
+        existingUtr.memberName ??
+        "another member";
+      throw new Error(
+        `Duplicate UTR: This UTR has already been recorded for Member ${existingOwner}`
+      );
     }
   }
 
@@ -559,7 +605,7 @@ export function enrollMember(params: {
     id: memberId,
     gymId: gym.id,
     fullName: params.fullName.trim(),
-    phone: params.phone.trim(),
+    phone: normalizedPhone,
     checkinPin: String(Math.floor(1000 + Math.random() * 9000)),
     emergencyContactName: params.emergencyContactName?.trim() || null,
     emergencyContactPhone: params.emergencyContactPhone?.trim() || null,
@@ -843,7 +889,13 @@ export function collectMemberDuePayment(params: {
         p.status !== "VOIDED"
     );
     if (duplicate) {
-      throw new Error("Anti-fraud block: This 12-digit UTR has already been used.");
+      const existingOwner =
+        store.members.find((m) => m.id === duplicate.memberId)?.fullName ??
+        duplicate.memberName ??
+        "another member";
+      throw new Error(
+        `Duplicate UTR: This UTR has already been recorded for Member ${existingOwner}`
+      );
     }
   }
 
@@ -1246,8 +1298,9 @@ export async function handleIncomingWhatsAppMessage(params: {
     return { duplicate: false, leadCreated: false, autoReplied: false };
   }
 
+  const normalizedFrom = normalizeIndianPhone(params.fromPhone);
   let member = store.members.find(
-    (m) => m.gymId === gym.id && m.phone === params.fromPhone
+    (m) => m.gymId === gym.id && m.phone === normalizedFrom
   );
   let leadCreated = false;
 
@@ -1255,8 +1308,8 @@ export async function handleIncomingWhatsAppMessage(params: {
     member = {
       id: crypto.randomUUID(),
       gymId: gym.id,
-      fullName: params.senderName?.trim() || `Lead ${params.fromPhone.slice(-4)}`,
-      phone: params.fromPhone,
+      fullName: params.senderName?.trim() || `Lead ${normalizedFrom.slice(-4)}`,
+      phone: normalizedFrom,
       checkinPin: String(Math.floor(1000 + Math.random() * 9000)),
       joinedDate: getLocalDateString(new Date(), gym.timezone),
       status: "LEAD",
@@ -1274,7 +1327,9 @@ export async function handleIncomingWhatsAppMessage(params: {
     id: crypto.randomUUID(),
     gymId: gym.id,
     memberId: member.id,
-    phone: params.fromPhone,
+    phone: normalizedFrom,
+    recipientRole: "LEAD",
+    recipientName: member.fullName,
     direction: "INBOUND",
     messageType: "TEXT",
     body: params.text,
@@ -1294,10 +1349,12 @@ export async function handleIncomingWhatsAppMessage(params: {
   });
 
   const dispatch = await dispatchWhatsAppMessage({
-    toPhone: params.fromPhone,
+    toPhone: normalizedFrom,
     body: replyText,
     useTemplate: false, // Within 24h customer service window (just received inbound!)
     gymCredits: gym.waApiCredits,
+    mediaUrl: "/assets/phonepe-qr.jpg",
+    mode: store.whatsappMode,
   });
 
   if (dispatch.status === "SENT" && gym.waApiCredits > 0) {
@@ -1308,12 +1365,17 @@ export async function handleIncomingWhatsAppMessage(params: {
     id: crypto.randomUUID(),
     gymId: gym.id,
     memberId: member.id,
-    phone: params.fromPhone,
+    phone: normalizedFrom,
+    recipientRole: "LEAD",
+    recipientName: member.fullName,
     direction: "OUTBOUND",
-    messageType: "TEXT",
+    messageType: "IMAGE",
     body: replyText,
+    mediaUrl: "/assets/phonepe-qr.jpg",
+    deliveryMode: dispatch.deliveryMode,
     deliveryStatus: dispatch.status,
     reminderStage: "LEAD_AUTOREPLY",
+    payloadJson: dispatch.payload,
     createdAt: new Date().toISOString(),
   });
 
@@ -1488,6 +1550,7 @@ export async function runDailySummaryJob(forceRun = false): Promise<{
       useTemplate: true,
       templateName: "daily_hisaab_summary",
       gymCredits: gym.waApiCredits,
+      mode: store.whatsappMode,
     });
 
     if (dispatch.status === "SENT") {
@@ -1499,12 +1562,17 @@ export async function runDailySummaryJob(forceRun = false): Promise<{
       id: crypto.randomUUID(),
       gymId: gym.id,
       phone: gym.ownerPhone,
+      recipientRole: "OWNER",
+      recipientName: gym.ownerName,
       direction: "OUTBOUND",
       messageType: "TEMPLATE",
       templateName: "daily_hisaab_summary",
       body: message,
+      mediaUrl: null,
+      deliveryMode: dispatch.deliveryMode,
       deliveryStatus: dispatch.status,
       reminderStage: "DAILY_HISAAB",
+      payloadJson: dispatch.payload,
       createdAt: now.toISOString(),
     });
 
@@ -1512,4 +1580,90 @@ export async function runDailySummaryJob(forceRun = false): Promise<{
   }
 
   return { summariesSent, previews };
+}
+
+/**
+ * One-tap QR Payment / Expiry Reminder routed directly to a member's WhatsApp
+ * with /assets/phonepe-qr.jpg (GANESH AGARWAL) attached.
+ */
+export async function sendMemberQrReminder(params: {
+  slug: string;
+  memberId: string;
+  enforceIdempotency?: boolean;
+}): Promise<{
+  ok: boolean;
+  skipped: boolean;
+  reason?: string;
+  message?: WhatsAppMessage;
+}> {
+  const store = getStore();
+  const gym = getGymBySlug(params.slug);
+  if (!gym) throw new Error("Gym not found");
+
+  const member = getGymMembers(gym.id).find((m) => m.id === params.memberId);
+  if (!member) throw new Error("Member not found");
+
+  const todayLocal = getLocalDateString(new Date(), gym.timezone);
+  if (params.enforceIdempotency && member.lastReminderDate === todayLocal) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: `Reminder already sent today (${todayLocal}) to ${member.fullName}`,
+    };
+  }
+
+  const hasDue = member.stillDuePaise > 0;
+  const body = hasDue
+    ? `Namaste *${member.fullName}*! Gentle reminder from *${gym.name}*: your pending balance (*Baaki*) is *${formatINR(member.stillDuePaise)}*.\n\n📲 Pay instantly via the attached *PhonePe QR (GANESH AGARWAL)* & reply with your 12-digit UTR.`
+    : `Namaste *${member.fullName}*! Your *${gym.name}* membership (${member.planName ?? "Plan"}) expires on *${member.planEndDate ?? todayLocal}*.\n\n📲 Scan the attached *PhonePe QR (GANESH AGARWAL)* to renew seamlessly!`;
+
+  const dispatch = await dispatchWhatsAppMessage({
+    toPhone: member.phone,
+    body,
+    useTemplate: false,
+    gymCredits: gym.waApiCredits,
+    mediaUrl: "/assets/phonepe-qr.jpg",
+    mode: store.whatsappMode,
+  });
+
+  // Update original member record in store
+  const rawMember = store.members.find((m) => m.id === member.id);
+  if (rawMember) {
+    rawMember.lastReminderDate = todayLocal;
+  }
+
+  const waMsg: WhatsAppMessage = {
+    id: crypto.randomUUID(),
+    gymId: gym.id,
+    memberId: member.id,
+    phone: member.phone,
+    recipientRole: member.status === "LEAD" ? "LEAD" : "MEMBER",
+    recipientName: member.fullName,
+    direction: "OUTBOUND",
+    messageType: "IMAGE",
+    body,
+    mediaUrl: "/assets/phonepe-qr.jpg",
+    deliveryMode: dispatch.deliveryMode,
+    deliveryStatus: dispatch.status,
+    reminderStage: hasDue ? "BAAKI_QR_REMINDER" : "EXPIRY_QR_REMINDER",
+    payloadJson: dispatch.payload,
+    createdAt: new Date().toISOString(),
+  };
+
+  store.whatsappMessages.push(waMsg);
+  return { ok: true, skipped: false, message: waMsg };
+}
+
+export function getWhatsAppOutbox(slug: string) {
+  const store = getStore();
+  const gym = getGymBySlug(slug);
+  if (!gym) return null;
+  const logs = store.whatsappMessages
+    .filter((w) => w.gymId === gym.id)
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  return {
+    gym,
+    whatsappMode: store.whatsappMode,
+    logs,
+  };
 }

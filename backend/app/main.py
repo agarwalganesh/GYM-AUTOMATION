@@ -2,19 +2,25 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.database import Base, engine
+from app.database import Base, SessionLocal, engine
 from app.routers import gyms, members, n8n_internal, webhooks
+from app.seed import seed_dummy_gym
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        seed_dummy_gym(db)
+    finally:
+        db.close()
     yield
 
 
 app = FastAPI(
-    title="VyayamOS Multi-Tenant Gym CRM API",
-    version="2.0.0",
+    title="VyayamOS — Iron Pulse Fitness Demo & Multi-Tenant Gym CRM API",
+    version="2.1.0",
     lifespan=lifespan,
 )
 

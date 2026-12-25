@@ -145,7 +145,7 @@ export function formatLeadAutoReply(params: {
     `📍 *Address:* ${params.gym.fullAddress}`,
     ``,
     `Book a *FREE Trial Workout* right now: ${trialLink}`,
-    `Reply *CALL* if you want our trainer to call you back!`,
+    `📲 Or scan the attached *PhonePe QR (GANESH AGARWAL)* to reserve your slot instantly!`,
   ].join("\n");
 }
 
@@ -183,17 +183,42 @@ export async function dispatchWhatsAppMessage(params: {
   templateName?: string;
   templateParams?: string[];
   gymCredits: number;
+  mediaUrl?: string | null;
+  mode?: "SANDBOX" | "LIVE";
 }): Promise<{
-  status: "SENT" | "FALLBACK_MANUAL";
+  status: "SENT" | "SIMULATED" | "FALLBACK_MANUAL";
+  deliveryMode: "SANDBOX" | "LIVE";
   metaMessageId?: string;
   fallbackUrl?: string;
   reason?: string;
+  payload: Record<string, unknown>;
 }> {
+  const activeMode: "SANDBOX" | "LIVE" =
+    params.mode ??
+    (process.env.WHATSAPP_MODE?.toUpperCase() === "LIVE" ? "LIVE" : "SANDBOX");
+
+  const toDigits = params.toPhone.replace(/[^\d]/g, "");
+  const simulatedPayload: Record<string, unknown> = params.mediaUrl
+    ? {
+        messaging_product: "whatsapp",
+        to: toDigits,
+        type: "image",
+        image: { link: params.mediaUrl, caption: params.body },
+      }
+    : {
+        messaging_product: "whatsapp",
+        to: toDigits,
+        type: "text",
+        text: { body: params.body },
+      };
+
   if (params.gymCredits <= 0) {
     return {
       status: "FALLBACK_MANUAL",
+      deliveryMode: activeMode,
       fallbackUrl: buildManualWhatsAppLink(params.toPhone, params.body),
       reason: "API credits exhausted — routed to One-Tap Manual WhatsApp queue",
+      payload: simulatedPayload,
     };
   }
 
@@ -202,44 +227,46 @@ export async function dispatchWhatsAppMessage(params: {
     await new Promise((r) => setTimeout(r, Math.min(bucket.waitMs, 1500)));
   }
 
-  const token = process.env.WHATSAPP_ACCESS_TOKEN;
-  const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const token = process.env.WHATSAPP_TOKEN ?? process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneId = process.env.WHATSAPP_PHONE_ID ?? process.env.WHATSAPP_PHONE_NUMBER_ID;
 
-  if (!token || !phoneId || token.startsWith("EAAG...")) {
-    // Simulated Cloud API success in local/demo environments
+  if (
+    activeMode === "SANDBOX" ||
+    !token ||
+    !phoneId ||
+    token.startsWith("EAAG")
+  ) {
     return {
-      status: "SENT",
-      metaMessageId: `wamid.demo_${crypto.randomUUID().slice(0, 12)}`,
+      status: "SIMULATED",
+      deliveryMode: "SANDBOX",
+      metaMessageId: `wamid.sandbox_${crypto.randomUUID().slice(0, 12)}`,
+      payload: simulatedPayload,
     };
   }
 
-  const payload = params.useTemplate && params.templateName
-    ? {
-        messaging_product: "whatsapp",
-        to: params.toPhone.replace(/^\+/, ""),
-        type: "template",
-        template: {
-          name: params.templateName,
-          language: { code: "en" },
-          components: params.templateParams?.length
-            ? [
-                {
-                  type: "body",
-                  parameters: params.templateParams.map((text) => ({
-                    type: "text",
-                    text,
-                  })),
-                },
-              ]
-            : undefined,
-        },
-      }
-    : {
-        messaging_product: "whatsapp",
-        to: params.toPhone.replace(/^\+/, ""),
-        type: "text",
-        text: { body: params.body },
-      };
+  const payload =
+    params.useTemplate && params.templateName
+      ? {
+          messaging_product: "whatsapp",
+          to: toDigits,
+          type: "template",
+          template: {
+            name: params.templateName,
+            language: { code: "en" },
+            components: params.templateParams?.length
+              ? [
+                  {
+                    type: "body",
+                    parameters: params.templateParams.map((text) => ({
+                      type: "text",
+                      text,
+                    })),
+                  },
+                ]
+              : undefined,
+          },
+        }
+      : simulatedPayload;
 
   const res = await fetch(
     `https://graph.facebook.com/v21.0/${phoneId}/messages`,
@@ -256,14 +283,18 @@ export async function dispatchWhatsAppMessage(params: {
   if (!res.ok) {
     return {
       status: "FALLBACK_MANUAL",
+      deliveryMode: "LIVE",
       fallbackUrl: buildManualWhatsAppLink(params.toPhone, params.body),
       reason: `Meta Graph API error ${res.status}`,
+      payload,
     };
   }
 
   const json = (await res.json()) as { messages?: Array<{ id: string }> };
   return {
     status: "SENT",
+    deliveryMode: "LIVE",
     metaMessageId: json.messages?.[0]?.id,
+    payload,
   };
 }

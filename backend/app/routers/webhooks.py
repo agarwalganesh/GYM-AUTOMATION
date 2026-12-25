@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from pydantic import BaseModel
 from app.models import (
     AuditLog,
     Gym,
@@ -14,7 +15,10 @@ from app.models import (
     PaymentMode,
     PaymentStatus,
     Plan,
+    WhatsAppOutboxLog,
 )
+from app.whatsapp_service import send_whatsapp_message
+from app.seed import seed_dummy_gym
 from app.schemas import (
     RazorpayWebhookResponse,
     WhatsAppInboundRequest,
@@ -147,7 +151,7 @@ async def razorpay_webhook(
 
 
 @router.post("/whatsapp/{slug}", response_model=WhatsAppInboundResponse)
-def whatsapp_inbound_lookup(
+async def whatsapp_inbound_lookup(
     slug: str,
     payload: WhatsAppInboundRequest,
     db: Session = Depends(get_db),
@@ -198,11 +202,110 @@ def whatsapp_inbound_lookup(
         "",
         f"⏰ *Timings:* {gym.opening_hours}",
         f"📍 *Location:* {gym.address or gym.slug}",
+        "📲 Scan the attached PhonePe QR (GANESH AGARWAL) to book your trial slot!",
     ])
+    reply_text = "\n".join(lines)
+
+    await send_whatsapp_message(
+        db=db,
+        gym=gym,
+        recipient_role="LEAD",
+        recipient_name=member.full_name,
+        recipient_phone=member.phone,
+        message_type="LEAD_AUTOREPLY",
+        body=reply_text,
+        attach_qr=True,
+        member=member,
+    )
 
     return WhatsAppInboundResponse(
         lead_created=lead_created,
         member_id=member.id,
         matched_keyword=True,
-        reply_text="\n".join(lines),
+        reply_text=reply_text,
     )
+
+
+class SendQrReminderRequest(BaseModel):
+    member_id: str
+    enforce_idempotency: bool = False
+
+
+@router.post("/whatsapp/{slug}/send-qr-reminder")
+async def send_member_qr_reminder(
+    slug: str,
+    payload: SendQrReminderRequest,
+    db: Session = Depends(get_db),
+):
+    gym = db.query(Gym).filter(Gym.slug == slug, Gym.is_active.is_(True)).first()
+    if not gym:
+        raise HTTPException(status_code=404, detail="Gym not found")
+    member = (
+        db.query(Member)
+        .filter(Member.id == payload.member_id, Member.gym_id == gym.id)
+        .first()
+    )
+    if not member:
+        raise HTTPException(status_code=404, detail="Member not found")
+
+    due_rupees = member.due_amount_paise / 100
+    msg_type = "DUE_REMINDER" if due_rupees > 0 else "EXPIRY_REMINDER"
+    body = (
+        f"Namaste {member.full_name}! Pending balance of ₹{due_rupees:,.0f} at {gym.name}. "
+        f"Pay via attached PhonePe QR (GANESH AGARWAL) and share your 12-digit UTR."
+        if due_rupees > 0
+        else f"Namaste {member.full_name}! Your {gym.name} plan expires on {member.expiry_date}. "
+        f"Renew instantly using the attached PhonePe QR (GANESH AGARWAL)."
+    )
+    return await send_whatsapp_message(
+        db=db,
+        gym=gym,
+        recipient_role="MEMBER",
+        recipient_name=member.full_name,
+        recipient_phone=member.phone,
+        message_type=msg_type,
+        body=body,
+        attach_qr=True,
+        member=member,
+        enforce_daily_idempotency=payload.enforce_idempotency,
+    )
+
+
+@router.get("/whatsapp/{slug}/outbox")
+def list_whatsapp_outbox(slug: str, db: Session = Depends(get_db)):
+    gym = db.query(Gym).filter(Gym.slug == slug).first()
+    if not gym:
+        raise HTTPException(status_code=404, detail="Gym not found")
+    logs = (
+        db.query(WhatsAppOutboxLog)
+        .filter(WhatsAppOutboxLog.gym_id == gym.id)
+        .order_by(WhatsAppOutboxLog.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    return {
+        "gym_slug": gym.slug,
+        "owner_whatsapp_number": gym.owner_phone,
+        "logs": [
+            {
+                "id": l.id,
+                "recipient_role": l.recipient_role,
+                "recipient_name": l.recipient_name,
+                "recipient_phone": l.recipient_phone,
+                "message_type": l.message_type,
+                "body": l.body,
+                "media_url": l.media_url,
+                "delivery_mode": l.delivery_mode,
+                "status": l.status,
+                "payload_json": l.payload_json,
+                "created_at": l.created_at,
+            }
+            for l in logs
+        ],
+    }
+
+
+@router.post("/demo/reset")
+def reset_dummy_demo(db: Session = Depends(get_db)):
+    gym = seed_dummy_gym(db, force_reset=True)
+    return {"ok": True, "gym_slug": gym.slug, "gym_name": gym.name}

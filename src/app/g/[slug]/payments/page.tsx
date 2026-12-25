@@ -254,24 +254,25 @@ export default function PaymentsPage() {
               <strong>12-digit UTR</strong>.
             </div>
 
-            {upiQrDataUrl && (
-              <div className="flex items-center gap-4 rounded-xl border border-white/10 bg-zinc-950/60 p-3">
-                <img
-                  src={upiQrDataUrl}
-                  alt="Gym Dynamic UPI QR"
-                  className="h-28 w-28 rounded-lg bg-white p-1"
-                />
-                <div className="space-y-1 text-xs">
-                  <div className="font-semibold">Dynamic NPCI UPI QR</div>
-                  <div className="text-zinc-400">
-                    UPI ID: <code>{gym?.upiId}</code>
-                  </div>
-                  <div className="font-mono text-sm font-bold text-orange-400">
-                    Amount: ₹{amountRupees || "0"}
-                  </div>
+            <div className="flex items-center gap-4 rounded-xl border border-purple-500/30 bg-purple-950/20 p-3">
+              <img
+                src="/assets/phonepe-qr.jpg"
+                alt="PhonePe Merchant QR GANESH AGARWAL"
+                className="h-44 w-28 shrink-0 rounded-lg bg-black object-contain p-0.5 shadow"
+              />
+              <div className="space-y-1 text-xs">
+                <div className="font-bold text-white">PhonePe Merchant QR</div>
+                <div className="font-semibold text-purple-300">
+                  {gym?.upiPayeeName ?? "GANESH AGARWAL"}
+                </div>
+                <div className="text-zinc-400">
+                  UPI ID: <code>{gym?.upiId ?? "ganeshagarwal@ybl"}</code>
+                </div>
+                <div className="font-mono text-sm font-bold text-emerald-400">
+                  Amount: ₹{amountRupees || "0"}
                 </div>
               </div>
-            )}
+            </div>
 
             <form onSubmit={handleManualCollect} className="space-y-3">
               <div>

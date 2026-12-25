@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import QRCode from "qrcode";
 import {
   Activity,
   AlertTriangle,
   Bot,
+  CheckCircle2,
   Clock,
   IndianRupee,
   Lock,
@@ -14,15 +14,20 @@ import {
   Phone,
   QrCode,
   RotateCcw,
+  Send,
   Shield,
   Sparkles,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
-import type { DashboardPayload, NeedsYouTask } from "@/types/domain";
+import type {
+  DashboardPayload,
+  MembershipPlan,
+  NeedsYouTask,
+  WhatsAppMessage,
+} from "@/types/domain";
 import { formatINR, toPaise } from "@/lib/currency";
-import { buildUpiDeepLink } from "@/lib/upi";
-import { buildManualWhatsAppLink } from "@/lib/whatsapp";
 import { MobileNav } from "@/components/gym/MobileNav";
 import {
   Badge,
@@ -38,9 +43,11 @@ import {
 interface MobileOwnerDashboardProps {
   slug: string;
   data: DashboardPayload;
+  plans?: MembershipPlan[];
   automationToast: string | null;
-  onWipeDemo: () => void;
-  onSeedDemo: () => void;
+  onWipeDemo?: () => void;
+  onSeedDemo?: () => void;
+  onResetDummyDemo?: () => void;
   onRefresh: () => void;
 }
 
@@ -66,51 +73,137 @@ function renderFormattedToast(text: string) {
 export function MobileOwnerDashboard({
   slug,
   data,
+  plans = [],
   automationToast,
-  onWipeDemo,
-  onSeedDemo,
+  onResetDummyDemo,
   onRefresh,
 }: MobileOwnerDashboardProps) {
   const [viewRole, setViewRole] = useState<"GYM_OWNER" | "GYM_STAFF">("GYM_OWNER");
+  const [waMode, setWaMode] = useState<"SANDBOX" | "LIVE">(data.whatsappMode);
+  const [liveToast, setLiveToast] = useState<string | null>(null);
+  const [outboxOpen, setOutboxOpen] = useState(false);
+
+  // Front-Desk Payment QR & Registration Modal
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [modalTab, setModalTab] = useState<"COLLECT" | "REGISTER">("COLLECT");
   const [collectTask, setCollectTask] = useState<NeedsYouTask | null>(null);
-  const [collectAmountRupees, setCollectAmountRupees] = useState("");
+  const [collectAmountRupees, setCollectAmountRupees] = useState("1200");
   const [collectMethod, setCollectMethod] = useState<"UPI_MANUAL" | "CASH">("UPI_MANUAL");
   const [collectUtr, setCollectUtr] = useState("");
-  const [upiQr, setUpiQr] = useState<string | null>(null);
-  const [collectError, setCollectError] = useState<string | null>(null);
-  const [collectSuccess, setCollectSuccess] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    if (!collectTask || !data.gym.upiId) {
-      setUpiQr(null);
-      return;
-    }
-    const amt = Number(collectAmountRupees) > 0 ? toPaise(collectAmountRupees) : 100_000;
-    const uri = buildUpiDeepLink({
-      upiId: data.gym.upiId,
-      payeeName: data.gym.upiPayeeName ?? data.gym.name,
-      amountPaise: amt,
-      transactionNote: `${collectTask.memberName} Baaki`,
-    });
-    QRCode.toDataURL(uri, { width: 160, margin: 1 })
-      .then(setUpiQr)
-      .catch(() => {});
-  }, [collectTask, collectAmountRupees, data.gym]);
+  // Register New Member inside Front-Desk Modal
+  const [regName, setRegName] = useState("");
+  const [regPhone, setRegPhone] = useState("");
+  const [regPlanId, setRegPlanId] = useState(plans[0]?.id ?? "");
+  const [regPaidRupees, setRegPaidRupees] = useState("1200");
+  const [regMethod, setRegMethod] = useState<"UPI_MANUAL" | "CASH">("UPI_MANUAL");
+  const [regUtr, setRegUtr] = useState("");
 
-  function openQuickCollect(task: NeedsYouTask) {
-    setCollectTask(task);
-    setCollectAmountRupees(String((task.amountDuePaise ?? 0) / 100));
-    setCollectMethod("UPI_MANUAL");
-    setCollectUtr("");
-    setCollectError(null);
+  async function toggleWaMode(next: "SANDBOX" | "LIVE") {
+    setWaMode(next);
+    await fetch(`/api/gyms/${slug}/whatsapp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "SET_MODE", mode: next }),
+    });
+    setLiveToast(
+      `WhatsApp Mode switched to *${next}* (${
+        next === "SANDBOX"
+          ? "Simulates & logs payloads in Outbox Drawer"
+          : "Sends live via Meta Cloud API v21.0"
+      })`
+    );
+    onRefresh();
   }
 
-  async function submitQuickCollect(e: React.FormEvent) {
+  async function handleSendQrReminder(task: NeedsYouTask) {
+    setLiveToast(null);
+    const res = await fetch(`/api/gyms/${slug}/whatsapp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "SEND_QR_REMINDER",
+        memberId: task.memberId,
+        enforceIdempotency: false,
+      }),
+    });
+    const json = await res.json();
+    if (res.ok && json.message) {
+      setLiveToast(
+        `Sent WhatsApp QR Reminder (+ *phonepe-qr.jpg*) to *${task.memberName}* (${task.phone}) [${json.message.deliveryMode}]`
+      );
+      setOutboxOpen(true);
+      onRefresh();
+    }
+  }
+
+  async function handleSimulateInboundLead() {
+    const res = await fetch(`/api/webhooks/whatsapp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        gymSlug: slug,
+        from: `919826${Math.floor(100000 + Math.random() * 899999)}`,
+        name: "Rohan Prospect",
+        text: "Fees kya hai? Monthly & yearly plan details bhejo",
+      }),
+    });
+    const json = await res.json();
+    if (res.ok) {
+      setLiveToast(
+        `Inbound Lead Auto-Responder fired! New LEAD logged in CRM + Rate Card & PhonePe QR sent to prospect.`
+      );
+      setOutboxOpen(true);
+      onRefresh();
+    }
+  }
+
+  async function handleSendOwnerHisaab() {
+    const res = await fetch(`/api/cron/daily-summary?force=true`, {
+      method: "POST",
+    });
+    const json = (await res.json()) as {
+      previews?: Array<{ gymSlug: string; message: string }>;
+    };
+    const match =
+      json.previews?.find((p) => p.gymSlug === slug) ?? json.previews?.[0];
+    setLiveToast(
+      `Routed exclusively to Owner (${data.gym.ownerPhone}):\n\n${match?.message ?? "Daily Hisaab sent."}`
+    );
+    setOutboxOpen(true);
+    onRefresh();
+  }
+
+  function openCollectModal(task?: NeedsYouTask) {
+    setModalError(null);
+    setModalTab("COLLECT");
+    if (task) {
+      setCollectTask(task);
+      setCollectAmountRupees(String((task.amountDuePaise ?? 120_000) / 100));
+    } else {
+      const firstDue = data.needsYouToday.find(
+        (t) => t.category === "OVERDUE_BAAKI"
+      );
+      setCollectTask(firstDue ?? null);
+      setCollectAmountRupees(
+        String(((firstDue?.amountDuePaise ?? 120_000) as number) / 100)
+      );
+    }
+    setCollectMethod("UPI_MANUAL");
+    setCollectUtr("");
+    setQrModalOpen(true);
+  }
+
+  async function submitCollect(e: React.FormEvent) {
     e.preventDefault();
-    if (!collectTask) return;
+    if (!collectTask) {
+      setModalError("Select a member with pending Baaki or switch to Register tab.");
+      return;
+    }
     setSubmitting(true);
-    setCollectError(null);
+    setModalError(null);
     try {
       const res = await fetch(`/api/gyms/${slug}/payments`, {
         method: "POST",
@@ -125,16 +218,55 @@ export function MobileOwnerDashboard({
       });
       const json = await res.json();
       if (!res.ok) {
-        setCollectError(json.error ?? "Verification failed");
+        setModalError(json.error ?? "Payment verification failed");
         return;
       }
-      setCollectSuccess(
-        `Collected ${formatINR(json.payment.amountPaise)} from ${collectTask.memberName} (${json.payment.receiptNumber})`
+      setLiveToast(
+        `Verified *${formatINR(json.payment.amountPaise)}* from *${collectTask.memberName}* (${json.payment.receiptNumber})`
       );
-      setCollectTask(null);
+      setQrModalOpen(false);
       onRefresh();
     } catch {
-      setCollectError("Network error while collecting");
+      setModalError("Network error while recording payment");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function submitRegister(e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    setModalError(null);
+    try {
+      const selectedPlan =
+        plans.find((p) => p.id === regPlanId) ?? plans[0];
+      const res = await fetch(`/api/gyms/${slug}/members`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: regName,
+          phone: regPhone,
+          planId: selectedPlan?.id,
+          paidNowPaise: toPaise(regPaidRupees || "0"),
+          paymentMethod: regMethod,
+          utrNumber: regMethod === "UPI_MANUAL" ? regUtr : undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setModalError(json.error ?? "Registration failed");
+        return;
+      }
+      setLiveToast(
+        `Registered *${json.member.fullName}* (${json.member.phone}) • Expiry: *${json.member.planEndDate}* • Due: *${formatINR(json.invoice.stillDuePaise)}*`
+      );
+      setQrModalOpen(false);
+      setRegName("");
+      setRegPhone("");
+      setRegUtr("");
+      onRefresh();
+    } catch {
+      setModalError("Network error while registering member");
     } finally {
       setSubmitting(false);
     }
@@ -150,62 +282,54 @@ export function MobileOwnerDashboard({
   const upiPct = Math.round((data.kpis.todayUpiPaise / totalToday) * 100);
   const rzpPct = Math.max(0, 100 - cashPct - upiPct);
 
-  const monogram = data.gym.name
-    .split(" ")
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join("")
-    .toUpperCase();
+  const dueTasks = data.needsYouToday.filter(
+    (t) => t.category === "OVERDUE_BAAKI"
+  );
 
   return (
-    <div className="min-h-screen pb-24">
-      {/* Premium Sticky Header */}
+    <div className="min-h-screen pb-36">
+      {/* Top Header */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#06070a]/90 backdrop-blur-xl">
         <div className="mx-auto flex max-w-xl items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-3">
-            <div
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-xs font-extrabold text-white shadow-lg"
-              style={{
-                background: `linear-gradient(135deg, ${data.gym.brandColor ?? "#f97316"}, #f59e0b)`,
-              }}
-            >
-              {monogram}
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 text-xs font-extrabold text-white shadow-lg shadow-orange-500/20">
+              IP
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-sm font-bold tracking-tight sm:text-base">
                   {data.gym.name}
                 </h1>
-                {data.gym.isDemoMode ? (
-                  <Badge variant="warning">PITCH DEMO</Badge>
-                ) : (
-                  <Badge variant="success">LIVE</Badge>
-                )}
               </div>
               <p className="text-[11px] text-zinc-400">
-                {data.gym.tagline ?? `${data.gym.city} • /g/${data.gym.slug}`}
+                Owner: {data.gym.ownerName} • {data.gym.ownerPhone}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setOutboxOpen(true)}
+              className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300"
+            >
+              <Bot className="h-3.5 w-3.5" /> Outbox ({data.whatsappHistory.length})
+            </button>
             <Link href={`/g/${slug}/checkin`}>
-              <Button size="sm" className="gap-1.5 px-3">
-                <QrCode className="h-4 w-4" /> Scan
+              <Button size="sm" className="gap-1 px-2.5">
+                <QrCode className="h-4 w-4" />
               </Button>
             </Link>
           </div>
         </div>
 
-        {/* Owner vs Staff Live Role Demo Bar */}
-        <div className="mx-auto flex max-w-xl items-center justify-between border-t border-white/[0.06] px-4 py-1.5 text-[11px]">
+        {/* Role + WhatsApp Sandbox/Live + Reset Demo Controls */}
+        <div className="mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] px-4 py-1.5 text-[11px]">
           <div className="flex items-center gap-1.5">
-            <Shield className="h-3.5 w-3.5 text-orange-400" />
-            <span className="text-zinc-400">Role View:</span>
+            <Shield className="h-3 w-3 text-orange-400" />
             <div className="inline-flex rounded-lg border border-white/10 bg-zinc-900 p-0.5">
               <button
                 onClick={() => setViewRole("GYM_OWNER")}
-                className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                className={`rounded-md px-2 py-0.5 font-semibold ${
                   viewRole === "GYM_OWNER"
                     ? "bg-orange-500 text-white"
                     : "text-zinc-400"
@@ -215,7 +339,7 @@ export function MobileOwnerDashboard({
               </button>
               <button
                 onClick={() => setViewRole("GYM_STAFF")}
-                className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                className={`rounded-md px-2 py-0.5 font-semibold ${
                   viewRole === "GYM_STAFF"
                     ? "bg-sky-600 text-white"
                     : "text-zinc-400"
@@ -224,37 +348,61 @@ export function MobileOwnerDashboard({
                 Staff
               </button>
             </div>
+
+            <div className="inline-flex rounded-lg border border-white/10 bg-zinc-900 p-0.5">
+              <button
+                onClick={() => toggleWaMode("SANDBOX")}
+                className={`rounded-md px-2 py-0.5 font-semibold ${
+                  waMode === "SANDBOX"
+                    ? "bg-emerald-600 text-white"
+                    : "text-zinc-400"
+                }`}
+              >
+                WA Sandbox
+              </button>
+              <button
+                onClick={() => toggleWaMode("LIVE")}
+                className={`rounded-md px-2 py-0.5 font-semibold ${
+                  waMode === "LIVE"
+                    ? "bg-red-600 text-white"
+                    : "text-zinc-400"
+                }`}
+              >
+                WA Live
+              </button>
+            </div>
           </div>
 
-          {data.gym.isDemoMode ? (
-            <button
-              onClick={onWipeDemo}
-              className="inline-flex items-center gap-1 text-zinc-400 hover:text-white"
+          <div className="flex items-center gap-3">
+            {onResetDummyDemo && (
+              <button
+                onClick={onResetDummyDemo}
+                className="inline-flex items-center gap-1 font-medium text-amber-300 hover:text-amber-200"
+              >
+                <RotateCcw className="h-3 w-3" /> Reset Dummy Data
+              </button>
+            )}
+            <Link
+              href="/admin/gyms/new"
+              className="font-medium text-zinc-400 hover:text-white"
             >
-              <RotateCcw className="h-3 w-3" /> Wipe Demo
-            </button>
-          ) : (
-            <button
-              onClick={onSeedDemo}
-              className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300"
-            >
-              <Sparkles className="h-3 w-3" /> Load Demo
-            </button>
-          )}
+              Agency
+            </Link>
+          </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-xl space-y-4 px-4 py-4">
-        {(automationToast || collectSuccess) && (
+        {(liveToast || automationToast) && (
           <div className="space-y-0.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-200">
-            {renderFormattedToast(collectSuccess ?? automationToast ?? "")}
+            {renderFormattedToast(liveToast ?? automationToast ?? "")}
           </div>
         )}
 
-        {/* Hero Collection Card (Owner View) / Masked Notice (Staff View) */}
+        {/* Hero Collection Card */}
         <Card className="overflow-hidden border-orange-500/20 bg-gradient-to-br from-zinc-900 via-zinc-900 to-orange-950/30">
           <CardContent className="space-y-3 p-4">
-            <div className="flex items-start justify-between">
+            <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="text-xs font-medium text-zinc-400">
                   Collected Today (IST)
@@ -270,12 +418,15 @@ export function MobileOwnerDashboard({
                   </div>
                 )}
               </div>
-              <Link href={`/g/${slug}/whatsapp`}>
-                <Button size="sm" variant="secondary" className="gap-1.5">
-                  <Bot className="h-3.5 w-3.5 text-emerald-400" />
-                  WA Simulator
-                </Button>
-              </Link>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setModalTab("REGISTER");
+                  setQrModalOpen(true);
+                }}
+              >
+                <UserPlus className="h-3.5 w-3.5" /> + Member
+              </Button>
             </div>
 
             {viewRole === "GYM_OWNER" && data.kpis.collectedTodayPaise > 0 && (
@@ -284,39 +435,27 @@ export function MobileOwnerDashboard({
                   <div
                     className="bg-amber-400"
                     style={{ width: `${cashPct}%` }}
-                    title="Cash"
                   />
                   <div
                     className="bg-emerald-400"
                     style={{ width: `${upiPct}%` }}
-                    title="UPI UTR"
                   />
                   <div
                     className="bg-sky-400"
                     style={{ width: `${rzpPct}%` }}
-                    title="Razorpay"
                   />
                 </div>
                 <div className="flex flex-wrap justify-between gap-2 text-[11px] text-zinc-300 tabular-nums">
-                  <span className="flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-amber-400" /> Cash{" "}
-                    {formatINR(data.kpis.todayCashPaise)}
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-emerald-400" /> UPI{" "}
-                    {formatINR(data.kpis.todayUpiPaise)}
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-sky-400" /> RZP{" "}
-                    {formatINR(data.kpis.todayRazorpayPaise)}
-                  </span>
+                  <span>Cash {formatINR(data.kpis.todayCashPaise)}</span>
+                  <span>PhonePe/UPI {formatINR(data.kpis.todayUpiPaise)}</span>
+                  <span>Razorpay {formatINR(data.kpis.todayRazorpayPaise)}</span>
                 </div>
               </div>
             )}
           </CardContent>
         </Card>
 
-        {/* Secondary KPIs */}
+        {/* Secondary KPI Cards */}
         <section className="grid grid-cols-3 gap-2.5">
           <Card>
             <CardContent className="p-3">
@@ -332,7 +471,7 @@ export function MobileOwnerDashboard({
           <Card className="border-amber-500/20">
             <CardContent className="p-3">
               <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                <span>Baaki Due</span>
+                <span>Still Due</span>
                 <AlertTriangle className="h-3 w-3 text-amber-400" />
               </div>
               <div className="mt-1 font-mono text-base font-bold text-amber-400 tabular-nums">
@@ -357,7 +496,7 @@ export function MobileOwnerDashboard({
           </Card>
         </section>
 
-        {/* Live Rush Hour Analytics */}
+        {/* Rush Hour Analytics */}
         <Card>
           <CardHeader className="pb-2">
             <div className="flex items-center justify-between">
@@ -366,7 +505,7 @@ export function MobileOwnerDashboard({
                 Live Rush Hour Analytics
               </CardTitle>
               <Badge variant="default">
-                {data.kpis.todayCheckInsCount} check-ins
+                {data.kpis.todayCheckInsCount} today
               </Badge>
             </div>
             <p className="flex items-center gap-1.5 pt-1 text-xs font-medium text-amber-300">
@@ -374,24 +513,23 @@ export function MobileOwnerDashboard({
               {data.rushHour.nextRushCallout}
             </p>
           </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="flex items-end justify-between gap-1 pt-2">
+          <CardContent className="space-y-2">
+            <div className="flex items-end justify-between gap-1 pt-1">
               {data.rushHour.slots.map((slot) => {
-                const todayH = Math.round((slot.todayCount / maxRush) * 76);
-                const baseH = Math.round((slot.baselineAvg / maxRush) * 76);
+                const todayH = Math.round((slot.todayCount / maxRush) * 68);
+                const baseH = Math.round((slot.baselineAvg / maxRush) * 68);
                 return (
                   <div
                     key={slot.hour}
                     className="flex flex-1 flex-col items-center gap-1"
-                    title={`${slot.label} (${slot.bucket}): Today ${slot.todayCount}, Usually ${slot.baselineAvg}`}
                   >
-                    <div className="flex h-20 w-full items-end justify-center gap-0.5">
+                    <div className="flex h-16 w-full items-end justify-center gap-0.5">
                       <div
-                        className="w-2 rounded-t bg-gradient-to-t from-orange-600 to-amber-400 transition-all"
+                        className="w-2 rounded-t bg-gradient-to-t from-orange-600 to-amber-400"
                         style={{ height: `${Math.max(todayH, 3)}px` }}
                       />
                       <div
-                        className="w-2 rounded-t bg-zinc-700/80 transition-all"
+                        className="w-2 rounded-t bg-zinc-700/80"
                         style={{ height: `${Math.max(baseH, 3)}px` }}
                       />
                     </div>
@@ -400,51 +538,30 @@ export function MobileOwnerDashboard({
                 );
               })}
             </div>
-            <div className="flex items-center justify-between border-t border-white/[0.08] pt-2 text-[11px] text-zinc-400">
-              <span className="flex items-center gap-1.5">
-                <span className="inline-block h-2.5 w-2.5 rounded-sm bg-orange-500" />{" "}
-                Today
-              </span>
-              <span>Morning • Afternoon • Evening (IST)</span>
-              <span className="flex items-center gap-1.5">
-                <span className="inline-block h-2.5 w-2.5 rounded-sm bg-zinc-700" />{" "}
-                Usually
-              </span>
-            </div>
           </CardContent>
         </Card>
 
-        {/* Actionable Needs You Today Queue with 1-Tap Collect Modal */}
+        {/* Needs You Today Action List with 1-Tap Send QR Reminder on WhatsApp */}
         <section className="space-y-2.5">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">
               Needs You Today ({data.needsYouToday.length})
             </h2>
             <Link
-              href={`/g/${slug}/members`}
-              className="text-xs font-medium text-orange-400 hover:underline"
+              href="/whatsapp-logs"
+              className="text-xs font-medium text-emerald-400 hover:underline"
             >
-              Manage All →
+              WhatsApp Inspector →
             </Link>
           </div>
 
-          {data.needsYouToday.length === 0 ? (
-            <Card>
-              <CardContent className="p-5 text-center text-xs text-zinc-400">
-                Zero pending dues, expiries, or leads! Tap &ldquo;Load Demo&rdquo;
-                above anytime to preview sample gym data.
-              </CardContent>
-            </Card>
-          ) : (
-            data.needsYouToday.map((task) => (
-              <Card
-                key={task.id}
-                className="transition hover:border-white/20"
-              >
-                <CardContent className="flex items-center justify-between gap-2.5 p-3.5">
-                  <div className="min-w-0 flex-1 space-y-1">
+          {data.needsYouToday.map((task) => (
+            <Card key={task.id} className="transition hover:border-white/20">
+              <CardContent className="space-y-2.5 p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-sm font-semibold">
+                      <span className="text-sm font-semibold">
                         {task.memberName}
                       </span>
                       <Badge
@@ -459,138 +576,383 @@ export function MobileOwnerDashboard({
                         {task.headline}
                       </Badge>
                     </div>
-                    <p className="truncate text-xs text-zinc-400">
-                      {task.subtext}
+                    <p className="text-xs text-zinc-400">
+                      {task.phone} • {task.subtext}
                     </p>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1">
                     {task.category === "OVERDUE_BAAKI" && (
                       <Button
                         size="sm"
-                        onClick={() => openQuickCollect(task)}
-                        className="h-9 px-2.5 text-xs"
+                        onClick={() => openCollectModal(task)}
+                        className="h-8 px-2.5 text-xs"
                       >
-                        <IndianRupee className="h-3.5 w-3.5" /> Collect
+                        <IndianRupee className="h-3.5 w-3.5" /> Mark Paid
                       </Button>
                     )}
-                    <a
-                      href={`tel:${task.phone}`}
-                      aria-label={`Call ${task.memberName}`}
-                    >
-                      <Button size="sm" variant="outline" className="h-9 w-9 p-0">
-                        <Phone className="h-4 w-4 text-sky-400" />
-                      </Button>
-                    </a>
-                    <a
-                      href={buildManualWhatsAppLink(
-                        task.phone,
-                        task.whatsappPrefill
-                      )}
-                      target="_blank"
-                      rel="noreferrer"
-                      aria-label={`WhatsApp ${task.memberName}`}
-                    >
-                      <Button
-                        size="sm"
-                        className="h-9 bg-emerald-600 from-emerald-600 to-emerald-500 px-2.5"
-                      >
-                        <MessageCircle className="h-4 w-4" />
+                    <a href={`tel:${task.phone}`}>
+                      <Button size="sm" variant="outline" className="h-8 w-8 p-0">
+                        <Phone className="h-3.5 w-3.5 text-sky-400" />
                       </Button>
                     </a>
                   </div>
-                </CardContent>
-              </Card>
-            ))
-          )}
+                </div>
+
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => handleSendQrReminder(task)}
+                  className="w-full justify-center border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  Send QR Reminder on WhatsApp (phonepe-qr.jpg)
+                </Button>
+              </CardContent>
+            </Card>
+          ))}
         </section>
       </main>
 
-      {/* 1-Tap Quick Collect Baaki Modal */}
-      {collectTask && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center">
-          <Card className="w-full max-w-md border-orange-500/30 bg-zinc-950">
+      {/* Floating Live Demo Control Bar (3 Required Pitch Buttons) */}
+      <div className="fixed bottom-16 left-0 right-0 z-30 px-3">
+        <div className="mx-auto flex max-w-xl items-center gap-1.5 rounded-2xl border border-orange-500/30 bg-zinc-950/95 p-1.5 shadow-2xl backdrop-blur-xl">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={handleSimulateInboundLead}
+            className="flex-1 px-2 text-[11px]"
+          >
+            <Bot className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            <span className="truncate">Lead &ldquo;Fees?&rdquo;</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={handleSendOwnerHisaab}
+            className="flex-1 px-2 text-[11px]"
+          >
+            <Send className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <span className="truncate">9 PM Hisaab</span>
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => openCollectModal()}
+            className="flex-1 px-2 text-[11px]"
+          >
+            <QrCode className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">PhonePe QR</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Front-Desk Registration & PhonePe QR Payment Modal */}
+      {qrModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center">
+          <Card className="max-h-[90vh] w-full max-w-md overflow-y-auto border-orange-500/30 bg-zinc-950">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-base">
-                Collect Baaki — {collectTask.memberName}
-              </CardTitle>
+              <div className="flex gap-1.5 rounded-xl bg-zinc-900 p-1">
+                <button
+                  onClick={() => setModalTab("COLLECT")}
+                  className={`rounded-lg px-3 py-1 text-xs font-semibold ${
+                    modalTab === "COLLECT"
+                      ? "bg-orange-500 text-white"
+                      : "text-zinc-400"
+                  }`}
+                >
+                  Collect Fee / QR
+                </button>
+                <button
+                  onClick={() => setModalTab("REGISTER")}
+                  className={`rounded-lg px-3 py-1 text-xs font-semibold ${
+                    modalTab === "REGISTER"
+                      ? "bg-orange-500 text-white"
+                      : "text-zinc-400"
+                  }`}
+                >
+                  Register Member
+                </button>
+              </div>
               <button
-                onClick={() => setCollectTask(null)}
-                className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+                onClick={() => setQrModalOpen(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-white/10"
               >
                 <X className="h-4 w-4" />
               </button>
             </CardHeader>
+
             <CardContent className="space-y-3">
-              {upiQr && collectMethod === "UPI_MANUAL" && (
-                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-zinc-900 p-3">
-                  <img
-                    src={upiQr}
-                    alt="UPI QR"
-                    className="h-24 w-24 rounded-lg bg-white p-1"
-                  />
-                  <div className="text-xs">
-                    <div className="font-semibold text-white">
-                      Scan &amp; Pay via UPI
-                    </div>
-                    <div className="text-zinc-400">{data.gym.upiId}</div>
-                    <div className="mt-1 font-mono font-bold text-orange-400">
-                      ₹{collectAmountRupees}
-                    </div>
+              {/* Embedded PhonePe Merchant QR (GANESH AGARWAL) */}
+              <div className="flex items-center gap-3 rounded-2xl border border-purple-500/30 bg-purple-950/20 p-3">
+                <img
+                  src="/assets/phonepe-qr.jpg"
+                  alt="PhonePe Merchant QR GANESH AGARWAL"
+                  className="h-44 w-28 shrink-0 rounded-xl bg-black object-contain p-0.5 shadow"
+                />
+                <div className="space-y-1 text-xs">
+                  <div className="font-bold text-white">
+                    PhonePe Merchant QR
                   </div>
+                  <div className="font-semibold text-purple-300">
+                    GANESH AGARWAL
+                  </div>
+                  <div className="font-mono text-base font-extrabold text-emerald-400">
+                    Collect:{" "}
+                    {modalTab === "COLLECT"
+                      ? `₹${collectAmountRupees || 0}`
+                      : `₹${regPaidRupees || 0}`}
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    Enter 12-digit PhonePe UTR below after verifying in app.
+                  </div>
+                </div>
+              </div>
+
+              {modalError && (
+                <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-2.5 text-xs text-red-300">
+                  {modalError}
                 </div>
               )}
 
-              {collectError && (
-                <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-2.5 text-xs text-red-300">
-                  {collectError}
-                </div>
-              )}
-
-              <form onSubmit={submitQuickCollect} className="space-y-3">
-                <div className="grid grid-cols-2 gap-2.5">
+              {modalTab === "COLLECT" ? (
+                <form onSubmit={submitCollect} className="space-y-3">
                   <div>
-                    <Label>Amount (₹)</Label>
-                    <Input
-                      type="number"
-                      min="1"
-                      required
-                      value={collectAmountRupees}
-                      onChange={(e) => setCollectAmountRupees(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <Label>Mode</Label>
+                    <Label>Member with Pending Baaki</Label>
                     <select
-                      className="flex h-10 w-full rounded-xl border border-white/10 bg-zinc-900 px-2.5 text-xs"
-                      value={collectMethod}
-                      onChange={(e) =>
-                        setCollectMethod(e.target.value as "UPI_MANUAL" | "CASH")
-                      }
+                      className="flex h-10 w-full rounded-xl border border-white/10 bg-zinc-900 px-3 text-xs"
+                      value={collectTask?.memberId ?? ""}
+                      onChange={(e) => {
+                        const found = dueTasks.find(
+                          (t) => t.memberId === e.target.value
+                        );
+                        setCollectTask(found ?? null);
+                        if (found) {
+                          setCollectAmountRupees(
+                            String((found.amountDuePaise ?? 0) / 100)
+                          );
+                        }
+                      }}
                     >
-                      <option value="UPI_MANUAL">UPI (12-Digit UTR)</option>
-                      <option value="CASH">Cash</option>
+                      {dueTasks.map((t) => (
+                        <option key={t.memberId} value={t.memberId}>
+                          {t.memberName} — {t.headline}
+                        </option>
+                      ))}
                     </select>
                   </div>
-                </div>
 
-                {collectMethod === "UPI_MANUAL" && (
-                  <div>
-                    <Label>12-Digit Bank/UPI UTR *</Label>
-                    <Input
-                      required
-                      maxLength={12}
-                      placeholder="Verify in bank app & enter 12 digits"
-                      value={collectUtr}
-                      onChange={(e) => setCollectUtr(e.target.value)}
-                    />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <Label>Amount (₹)</Label>
+                      <Input
+                        type="number"
+                        min="1"
+                        required
+                        value={collectAmountRupees}
+                        onChange={(e) => setCollectAmountRupees(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <Label>Mode</Label>
+                      <select
+                        className="flex h-10 w-full rounded-xl border border-white/10 bg-zinc-900 px-2 text-xs"
+                        value={collectMethod}
+                        onChange={(e) =>
+                          setCollectMethod(
+                            e.target.value as "UPI_MANUAL" | "CASH"
+                          )
+                        }
+                      >
+                        <option value="UPI_MANUAL">PhonePe UPI (UTR)</option>
+                        <option value="CASH">Cash</option>
+                      </select>
+                    </div>
                   </div>
-                )}
 
-                <Button type="submit" className="w-full" disabled={submitting}>
-                  {submitting ? "Verifying..." : "Verify & Mark Settled"}
+                  {collectMethod === "UPI_MANUAL" && (
+                    <div>
+                      <Label>12-Digit PhonePe UTR *</Label>
+                      <Input
+                        required
+                        maxLength={12}
+                        placeholder="e.g. 412345678908 (or test duplicate)"
+                        value={collectUtr}
+                        onChange={(e) => setCollectUtr(e.target.value)}
+                      />
+                    </div>
+                  )}
+
+                  <Button type="submit" className="w-full" disabled={submitting}>
+                    <CheckCircle2 className="h-4 w-4" />
+                    {submitting ? "Verifying..." : "Mark Paid & Clear Baaki"}
+                  </Button>
+                </form>
+              ) : (
+                <form onSubmit={submitRegister} className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <Label>Full Name *</Label>
+                      <Input
+                        required
+                        placeholder="Nikhil Joshi"
+                        value={regName}
+                        onChange={(e) => setRegName(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <Label>Phone (10-digit OK) *</Label>
+                      <Input
+                        required
+                        placeholder="9826012345"
+                        value={regPhone}
+                        onChange={(e) => setRegPhone(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <Label>Plan</Label>
+                      <select
+                        className="flex h-10 w-full rounded-xl border border-white/10 bg-zinc-900 px-2 text-xs"
+                        value={regPlanId}
+                        onChange={(e) => {
+                          setRegPlanId(e.target.value);
+                          const p = plans.find((x) => x.id === e.target.value);
+                          if (p) setRegPaidRupees(String(p.feePaise / 100));
+                        }}
+                      >
+                        {plans.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({formatINR(p.feePaise)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <Label>Paid Now (₹)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        value={regPaidRupees}
+                        onChange={(e) => setRegPaidRupees(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <Label>Mode</Label>
+                      <select
+                        className="flex h-10 w-full rounded-xl border border-white/10 bg-zinc-900 px-2 text-xs"
+                        value={regMethod}
+                        onChange={(e) =>
+                          setRegMethod(e.target.value as "UPI_MANUAL" | "CASH")
+                        }
+                      >
+                        <option value="UPI_MANUAL">PhonePe UPI (UTR)</option>
+                        <option value="CASH">Cash</option>
+                      </select>
+                    </div>
+                    {regMethod === "UPI_MANUAL" && (
+                      <div>
+                        <Label>12-Digit UTR *</Label>
+                        <Input
+                          required
+                          maxLength={12}
+                          placeholder="412345678955"
+                          value={regUtr}
+                          onChange={(e) => setRegUtr(e.target.value)}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <Button type="submit" className="w-full" disabled={submitting}>
+                    {submitting ? "Registering..." : "Enroll Member & Verify"}
+                  </Button>
+                </form>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* WhatsApp Outbox Simulator Drawer */}
+      {outboxOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 backdrop-blur-sm sm:items-center">
+          <Card className="max-h-[85vh] w-full max-w-lg overflow-y-auto border-emerald-500/30 bg-[#0b141a]">
+            <CardHeader className="flex flex-row items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-sm text-white">
+                  <Bot className="h-4 w-4 text-emerald-400" />
+                  WhatsApp Outbox Simulator ({waMode})
+                </CardTitle>
+                <p className="text-[11px] text-zinc-400">
+                  Owner Hisaab → {data.gym.ownerPhone} • Dues/Leads → Member/Lead Phone + QR
+                </p>
+              </div>
+              <button
+                onClick={() => setOutboxOpen(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </CardHeader>
+            <CardContent className="space-y-3 p-4">
+              {[...data.whatsappHistory]
+                .reverse()
+                .slice(0, 8)
+                .map((msg: WhatsAppMessage) => (
+                  <div
+                    key={msg.id}
+                    className="space-y-2 rounded-xl border border-white/10 bg-[#202c33] p-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <div className="flex items-center gap-1.5">
+                        <Badge
+                          variant={
+                            msg.recipientRole === "OWNER"
+                              ? "warning"
+                              : msg.recipientRole === "LEAD"
+                                ? "default"
+                                : "success"
+                          }
+                        >
+                          {msg.recipientRole ?? msg.direction}
+                        </Badge>
+                        <span className="font-semibold text-white">
+                          {msg.recipientName ?? msg.phone}
+                        </span>
+                        <span className="text-zinc-400">({msg.phone})</span>
+                      </div>
+                      <Badge variant="muted">{msg.deliveryStatus}</Badge>
+                    </div>
+
+                    <div className="whitespace-pre-line text-zinc-200">
+                      {msg.body}
+                    </div>
+
+                    {msg.mediaUrl && (
+                      <div className="flex items-center gap-2 rounded-lg bg-black/30 p-2">
+                        <img
+                          src={msg.mediaUrl}
+                          alt="Attached PhonePe QR"
+                          className="h-20 w-12 rounded bg-black object-contain"
+                        />
+                        <span className="text-[11px] text-purple-300">
+                          Media Attached: {msg.mediaUrl} (GANESH AGARWAL)
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+              <Link href="/whatsapp-logs" className="block">
+                <Button variant="secondary" className="w-full">
+                  Open Full Webhook &amp; Outbox Inspector (/whatsapp-logs)
                 </Button>
-              </form>
+              </Link>
             </CardContent>
           </Card>
         </div>

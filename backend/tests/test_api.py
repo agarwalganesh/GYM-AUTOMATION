@@ -167,3 +167,39 @@ def test_full_hybrid_gym_lifecycle_and_edge_cases():
     assert summary.status_code == 200
     assert summary.json()[0]["total_collected_paise"] == total_fee
     assert summary.json()[0]["checkins_count"] == 1
+
+
+def test_dummy_seed_and_whatsapp_routing():
+    from app.database import SessionLocal
+    from app.models import Member
+    from app.seed import seed_dummy_gym
+
+    db = SessionLocal()
+    try:
+        gym = seed_dummy_gym(db, force_reset=True)
+        members = db.query(Member).filter(Member.gym_id == gym.id).all()
+        assert len(members) == 12
+        assert gym.owner_name == "Ganesh Agarwal"
+
+        target_member = next(m for m in members if m.due_amount_paise > 0)
+        res = client.post(
+            f"/api/v1/webhooks/whatsapp/{gym.slug}/send-qr-reminder",
+            json={"member_id": target_member.id, "enforce_idempotency": True},
+        )
+        assert res.status_code == 200
+        assert res.json()["media_url"] == "/assets/phonepe-qr.jpg"
+        assert res.json()["to"] == target_member.phone
+
+        # Second call same day with enforce_idempotency=True must skip
+        dup = client.post(
+            f"/api/v1/webhooks/whatsapp/{gym.slug}/send-qr-reminder",
+            json={"member_id": target_member.id, "enforce_idempotency": True},
+        )
+        assert dup.status_code == 200
+        assert dup.json()["skipped"] is True
+
+        outbox = client.get(f"/api/v1/webhooks/whatsapp/{gym.slug}/outbox")
+        assert outbox.status_code == 200
+        assert len(outbox.json()["logs"]) >= 2
+    finally:
+        db.close()

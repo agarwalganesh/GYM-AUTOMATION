@@ -9,7 +9,7 @@ import {
 
 const enrollSchema = z.object({
   fullName: z.string().min(2).max(100),
-  phone: z.string().regex(/^\+[1-9][0-9]{7,14}$/, "Use E.164 format e.g. +919826012345"),
+  phone: z.string().min(10).max(20),
   planId: z.string().uuid(),
   joiningFeePaise: z.number().int().min(0).optional(),
   gstMode: z.enum(["NONE", "INCLUSIVE", "EXCLUSIVE"]).optional(),

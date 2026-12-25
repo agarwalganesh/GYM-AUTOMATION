@@ -16,7 +16,7 @@ export function MobileNav({ slug }: { slug: string }) {
 
   const items = [
     {
-      href: `/g/${slug}/dashboard`,
+      href: slug === "iron-pulse-fitness" ? "/" : `/g/${slug}/dashboard`,
       label: "Cockpit",
       icon: LayoutDashboard,
     },
@@ -31,8 +31,8 @@ export function MobileNav({ slug }: { slug: string }) {
       icon: IndianRupee,
     },
     {
-      href: `/g/${slug}/whatsapp`,
-      label: "WA Bot",
+      href: `/whatsapp-logs`,
+      label: "WA Logs",
       icon: MessageCircle,
     },
     {

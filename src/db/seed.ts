@@ -36,7 +36,7 @@ export function buildDefaultIndianPlans(
       durationMonths: 1,
       durationDays: null,
       feePaise: 120_000, // ₹1,200
-      joiningFeePaise: 50_000, // ₹500
+      joiningFeePaise: 0,
       gstMode,
       gstPercent: 18,
       isActive: true,
@@ -48,8 +48,8 @@ export function buildDefaultIndianPlans(
       name: "Quarterly",
       durationMonths: 3,
       durationDays: null,
-      feePaise: 320_000, // ₹3,200
-      joiningFeePaise: 50_000, // ₹500
+      feePaise: 300_000, // ₹3,000
+      joiningFeePaise: 0,
       gstMode,
       gstPercent: 18,
       isActive: true,
@@ -61,7 +61,7 @@ export function buildDefaultIndianPlans(
       name: "Half-Yearly",
       durationMonths: 6,
       durationDays: null,
-      feePaise: 580_000, // ₹5,800
+      feePaise: 550_000, // ₹5,500
       joiningFeePaise: 0,
       gstMode,
       gstPercent: 18,
@@ -124,18 +124,18 @@ export function generateRealisticIndianDemoBundle(
     emergencyName?: string;
     emergencyPhone?: string;
   }> = [
+    // 4 Active Members (Paid in full, regular check-ins)
     {
       name: "Aarav Sharma",
       phone: "+919826011001",
       pin: "1001",
       status: "ACTIVE",
-      plan: quarterly,
-      startOffsetDays: -15,
-      endOffsetDays: 75,
-      paidPaise: 200_000, // Paid ₹2,000 of ₹3,200 -> ₹1,200 Baaki!
-      method: "UPI_MANUAL",
-      utr: "412345678901",
-      promisedOffsetDays: -1, // Overdue promised date!
+      plan: annual,
+      startOffsetDays: 0,
+      endOffsetDays: 365,
+      paidPaise: annual.feePaise,
+      method: "RAZORPAY",
+      paidToday: true,
       emergencyName: "Sunita Sharma",
       emergencyPhone: "+919826099001",
     },
@@ -144,19 +144,44 @@ export function generateRealisticIndianDemoBundle(
       phone: "+919826011002",
       pin: "1002",
       status: "ACTIVE",
-      plan: annual,
+      plan: quarterly,
       startOffsetDays: 0,
-      endOffsetDays: 365,
-      paidPaise: annual.feePaise,
-      method: "RAZORPAY",
+      endOffsetDays: 90,
+      paidPaise: quarterly.feePaise,
+      method: "UPI_MANUAL",
       paidToday: true,
+      utr: "412345678902",
       emergencyName: "Rajesh Verma",
       emergencyPhone: "+919826099002",
     },
     {
-      name: "Rohit Patel",
+      name: "Vikram Rathore",
       phone: "+919826011003",
       pin: "1003",
+      status: "ACTIVE",
+      plan: halfYearly,
+      startOffsetDays: -25,
+      endOffsetDays: 155,
+      paidPaise: halfYearly.feePaise,
+      method: "UPI_MANUAL",
+      utr: "412345678903",
+    },
+    {
+      name: "Ananya Nair",
+      phone: "+919826011004",
+      pin: "1004",
+      status: "ACTIVE",
+      plan: monthly,
+      startOffsetDays: -5,
+      endOffsetDays: 25,
+      paidPaise: monthly.feePaise,
+      method: "CASH",
+    },
+    // 3 Expiring Soon Members (Today & +3 days — ready for PhonePe QR WhatsApp reminder)
+    {
+      name: "Rohit Patel",
+      phone: "+919826011005",
+      pin: "1005",
       status: "EXPIRING_SOON",
       plan: monthly,
       startOffsetDays: -30,
@@ -166,89 +191,67 @@ export function generateRealisticIndianDemoBundle(
     },
     {
       name: "Sneha Kulkarni",
-      phone: "+919826011004",
-      pin: "1004",
+      phone: "+919826011006",
+      pin: "1006",
       status: "EXPIRING_SOON",
       plan: quarterly,
       startOffsetDays: -87,
       endOffsetDays: 3, // T-3 expiring
       paidPaise: quarterly.feePaise,
       method: "UPI_MANUAL",
-      utr: "412345678904",
+      utr: "412345678906",
     },
     {
-      name: "Vikram Rathore",
-      phone: "+919826011005",
-      pin: "1005",
+      name: "Arjun Tiwari",
+      phone: "+919826011007",
+      pin: "1007",
+      status: "EXPIRING_SOON",
+      plan: monthly,
+      startOffsetDays: -27,
+      endOffsetDays: 3, // T-3 expiring
+      paidPaise: monthly.feePaise,
+      method: "RAZORPAY",
+    },
+    // 3 Members with Pending Dues (Baaki)
+    {
+      name: "Kabir Khan",
+      phone: "+919826011008",
+      pin: "1008",
       status: "ACTIVE",
-      plan: halfYearly,
+      plan: quarterly, // ₹3,000 Quarterly, ₹1,800 paid, ₹1,200 still_due
+      startOffsetDays: -12,
+      endOffsetDays: 78,
+      paidPaise: 180_000,
+      method: "UPI_MANUAL",
+      utr: "412345678908",
+      promisedOffsetDays: -1, // Overdue promised date
+    },
+    {
+      name: "Pooja Deshmukh",
+      phone: "+919826011009",
+      pin: "1009",
+      status: "ACTIVE",
+      plan: halfYearly, // ₹5,500 Half-Yearly, ₹3,500 paid today in Cash -> ₹2,000 Baaki
       startOffsetDays: 0,
       endOffsetDays: 180,
-      paidPaise: 300_000, // Paid ₹3,000 today in cash, ₹2,800 baaki
+      paidPaise: 350_000,
       method: "CASH",
       paidToday: true,
       promisedOffsetDays: 5,
     },
     {
-      name: "Ananya Nair",
-      phone: "+919826011006",
-      pin: "1006",
-      status: "ACTIVE",
-      plan: quarterly,
-      startOffsetDays: 0,
-      endOffsetDays: 90,
-      paidPaise: quarterly.feePaise,
-      method: "UPI_MANUAL",
-      paidToday: true,
-      utr: "412345678906",
-    },
-    {
-      name: "Kabir Khan",
-      phone: "+919826011007",
-      pin: "1007",
+      name: "Manish Yadav",
+      phone: "+919826011010",
+      pin: "1010",
       status: "EXPIRED",
-      plan: monthly,
-      startOffsetDays: -36,
-      endOffsetDays: -6,
-      paidPaise: 80_000, // ₹400 still due + expired
+      plan: monthly, // ₹1,200 Monthly, ₹700 paid -> ₹500 Baaki + expired
+      startOffsetDays: -35,
+      endOffsetDays: -5,
+      paidPaise: 70_000,
       method: "CASH",
       promisedOffsetDays: -2,
     },
-    {
-      name: "Pooja Deshmukh",
-      phone: "+919826011008",
-      pin: "1008",
-      status: "FROZEN",
-      plan: halfYearly,
-      startOffsetDays: -45,
-      endOffsetDays: 135,
-      paidPaise: halfYearly.feePaise,
-      method: "RAZORPAY",
-      freezeDays: 14,
-    },
-    {
-      name: "Arjun Tiwari",
-      phone: "+919826011009",
-      pin: "1009",
-      status: "ACTIVE",
-      plan: monthly,
-      startOffsetDays: -12,
-      endOffsetDays: 18,
-      paidPaise: monthly.feePaise,
-      method: "UPI_MANUAL",
-      utr: "412345678909",
-    },
-    {
-      name: "Neha Joshi",
-      phone: "+919826011010",
-      pin: "1010",
-      status: "EXPIRING_SOON",
-      plan: monthly,
-      startOffsetDays: -23,
-      endOffsetDays: 7, // T-7 expiring
-      paidPaise: monthly.feePaise,
-      method: "CASH",
-    },
+    // 2 Hot Leads (WhatsApp inquiries)
     {
       name: "Siddharth Mehta",
       phone: "+919826011011",
@@ -260,7 +263,7 @@ export function generateRealisticIndianDemoBundle(
       paidPaise: 0,
       method: "CASH",
       leadSource: "WHATSAPP_BOT",
-      leadNotes: "Asked about Quarterly plan + evening batch timings. Interested in trial today 6 PM.",
+      leadNotes: "Inquired via WhatsApp about Monthly & Yearly fees + 6 PM batch.",
     },
     {
       name: "Riya Saxena",
@@ -272,31 +275,8 @@ export function generateRealisticIndianDemoBundle(
       endOffsetDays: 0,
       paidPaise: 0,
       method: "CASH",
-      leadSource: "WALK_IN",
-      leadNotes: "Hot lead — offered ₹500 joining fee waiver if joined by weekend.",
-    },
-    {
-      name: "Manish Yadav",
-      phone: "+919826011013",
-      pin: "1013",
-      status: "ACTIVE",
-      plan: annual,
-      startOffsetDays: -40,
-      endOffsetDays: 325,
-      paidPaise: annual.feePaise,
-      method: "RAZORPAY",
-    },
-    {
-      name: "Tanvi Gupta",
-      phone: "+919826011014",
-      pin: "1014",
-      status: "ACTIVE",
-      plan: quarterly,
-      startOffsetDays: -10,
-      endOffsetDays: 80,
-      paidPaise: quarterly.feePaise,
-      method: "UPI_MANUAL",
-      utr: "412345678914",
+      leadSource: "WHATSAPP_BOT",
+      leadNotes: "Hot lead — asked for Yearly transformation plan & PhonePe booking QR.",
     },
   ];
 
@@ -469,7 +449,7 @@ export function generateRealisticIndianDemoBundle(
     }
   });
 
-  // Sample WhatsApp bot thread for hot lead
+  // Sample WhatsApp bot thread for hot lead with PhonePe QR media attachment
   const hotLead = members.find((m) => m.status === "LEAD");
   if (hotLead) {
     whatsappMessages.push(
@@ -478,9 +458,11 @@ export function generateRealisticIndianDemoBundle(
         gymId: gym.id,
         memberId: hotLead.id,
         phone: hotLead.phone,
+        recipientRole: "LEAD",
+        recipientName: hotLead.fullName,
         direction: "INBOUND",
         messageType: "TEXT",
-        body: "Bhaiya gym fees and evening timing kya hai?",
+        body: "Bhaiya monthly & yearly gym fees aur location kya hai?",
         deliveryStatus: "DELIVERED",
         isDemoRecord: true,
         createdAt: new Date(now.getTime() - 35 * 60_000).toISOString(),
@@ -490,10 +472,14 @@ export function generateRealisticIndianDemoBundle(
         gymId: gym.id,
         memberId: hotLead.id,
         phone: hotLead.phone,
+        recipientRole: "LEAD",
+        recipientName: hotLead.fullName,
         direction: "OUTBOUND",
-        messageType: "TEXT",
-        body: `Namaste! Welcome to *${gym.name}* (${gym.city}). Monthly: ₹1,200, Quarterly: ₹3,200...`,
-        deliveryStatus: "READ",
+        messageType: "IMAGE",
+        body: `Namaste ${hotLead.fullName}! Welcome to *${gym.name}*. Monthly: ₹1,200 | Quarterly: ₹3,000 | Yearly: ₹9,999. Scan attached PhonePe QR (GANESH AGARWAL) to book your trial slot!`,
+        mediaUrl: "/assets/phonepe-qr.jpg",
+        deliveryMode: "SANDBOX",
+        deliveryStatus: "SIMULATED",
         reminderStage: "LEAD_AUTOREPLY",
         isDemoRecord: true,
         createdAt: new Date(now.getTime() - 34 * 60_000).toISOString(),

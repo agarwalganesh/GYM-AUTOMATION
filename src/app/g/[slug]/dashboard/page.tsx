@@ -3,24 +3,30 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import type { DashboardPayload } from "@/types/domain";
+import type { DashboardPayload, MembershipPlan } from "@/types/domain";
 import { MobileOwnerDashboard } from "@/components/gym/MobileOwnerDashboard";
 import { Button } from "@/components/ui/primitives";
 
 export default function GymDashboardPage() {
   const { slug } = useParams<{ slug: string }>();
   const [data, setData] = useState<DashboardPayload | null>(null);
+  const [plans, setPlans] = useState<MembershipPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [automationToast, setAutomationToast] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/gyms/${slug}/dashboard`, {
-        cache: "no-store",
-      });
+      const [res, memRes] = await Promise.all([
+        fetch(`/api/gyms/${slug}/dashboard`, { cache: "no-store" }),
+        fetch(`/api/gyms/${slug}/members`, { cache: "no-store" }),
+      ]);
       if (res.ok) {
         setData((await res.json()) as DashboardPayload);
+      }
+      if (memRes.ok) {
+        const m = (await memRes.json()) as { plans?: MembershipPlan[] };
+        setPlans(m.plans ?? []);
       }
     } finally {
       setLoading(false);
@@ -89,9 +95,9 @@ export default function GymDashboardPage() {
     <MobileOwnerDashboard
       slug={slug}
       data={data}
+      plans={plans}
       automationToast={automationToast}
-      onWipeDemo={handleWipeDemo}
-      onSeedDemo={handleSeedDemo}
+      onResetDummyDemo={handleSeedDemo}
       onRefresh={loadDashboard}
     />
   );
