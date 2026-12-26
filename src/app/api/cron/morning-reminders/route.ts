@@ -89,25 +89,46 @@ export async function GET(req: NextRequest) {
 
   // Graceful fallback to seeded demo store when Supabase env vars are absent
   const store = getStore();
+  const ownerNotes: Array<{ gymSlug: string; to: string; body: string }> = [];
+
   for (const gym of store.gyms) {
     const todayLocal = getLocalDateString(new Date(), gym.timezone);
-    const dueMembers = store.members.filter(
-      (m) =>
-        m.gymId === gym.id &&
-        (m.status === "ACTIVE" || m.status === "EXPIRING_SOON") &&
-        m.planEndDate
-    );
+    const gymMembers = store.members.filter((m) => m.gymId === gym.id);
+    const activeCount = gymMembers.filter(
+      (m) => m.status === "ACTIVE" || m.status === "EXPIRING_SOON"
+    ).length;
 
-    for (const m of dueMembers) {
+    const expiringSoonMembers = gymMembers.filter((m) => {
+      if ((m.status !== "ACTIVE" && m.status !== "EXPIRING_SOON") || !m.planEndDate) {
+        return false;
+      }
       const daysLeft = Math.round(
         (Date.parse(`${m.planEndDate}T00:00:00Z`) - Date.parse(`${todayLocal}T00:00:00Z`)) /
           86_400_000
       );
-      if (daysLeft < 0 || daysLeft > 3) continue;
+      return daysLeft >= 0 && daysLeft <= 3;
+    });
 
+    // Also include pending Baaki members whose promised due date is within 3 days or overdue
+    const baakiDueMembers = gymMembers.filter((m) => {
+      if (m.stillDuePaise <= 0) return false;
+      if (!m.promisedDueDate) return true;
+      const daysLeft = Math.round(
+        (Date.parse(`${m.promisedDueDate}T00:00:00Z`) - Date.parse(`${todayLocal}T00:00:00Z`)) /
+          86_400_000
+      );
+      return daysLeft <= 3;
+    });
+
+    const reminderTargetIds = new Set<string>([
+      ...expiringSoonMembers.map((m) => m.id),
+      ...baakiDueMembers.map((m) => m.id),
+    ]);
+
+    for (const memberId of reminderTargetIds) {
       const r = await sendMemberQrReminder({
         slug: gym.slug,
-        memberId: m.id,
+        memberId,
         enforceIdempotency: true,
       });
       if (r.skipped) {
@@ -116,6 +137,43 @@ export async function GET(req: NextRequest) {
         sentCount += 1;
       }
     }
+
+    const totalBaakiPaise = baakiDueMembers.reduce((s, m) => s + m.stillDuePaise, 0);
+    const morningNote = [
+      `🌅 *9:00 AM Morning Briefing — ${gym.name}* (${todayLocal})`,
+      `_(Owner Personal Note — You only)_`,
+      ``,
+      `✅ *Active Members:* ${activeCount}`,
+      `⏳ *Expiring Soon (≤3 days):* ${expiringSoonMembers.length}`,
+      `🧾 *Pending Baaki:* ₹${(totalBaakiPaise / 100).toLocaleString("en-IN")} (${baakiDueMembers.length} members)`,
+      `📲 *3-Day Ultimatum Reminders Sent:* ${sentCount}`,
+      ``,
+      `Good morning! Sab automated hai. 💪`,
+    ].join("\n");
+
+    store.whatsappMessages.push({
+      id: crypto.randomUUID(),
+      gymId: gym.id,
+      phone: gym.ownerPhone,
+      recipientRole: "OWNER",
+      recipientName: `${gym.ownerName} (You)`,
+      direction: "OUTBOUND",
+      messageType: "TEXT",
+      body: morningNote,
+      mediaUrl: null,
+      deliveryMode: store.whatsappMode,
+      deliveryStatus: store.whatsappMode === "LIVE" ? "SENT" : "SIMULATED",
+      reminderStage: "MORNING_PERSONAL_NOTE",
+      payloadJson: {
+        messaging_product: "whatsapp",
+        to: gym.ownerPhone.replace(/[^\d]/g, ""),
+        type: "text",
+        text: { body: morningNote },
+      },
+      createdAt: new Date().toISOString(),
+    });
+
+    ownerNotes.push({ gymSlug: gym.slug, to: gym.ownerPhone, body: morningNote });
   }
 
   return NextResponse.json({
@@ -123,6 +181,7 @@ export async function GET(req: NextRequest) {
     source: "demo_store",
     sentCount,
     skippedCount,
+    ownerNotes,
   });
 }
 

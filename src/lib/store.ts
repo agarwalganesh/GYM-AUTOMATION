@@ -670,7 +670,74 @@ export function enrollMember(params: {
   store.members.push(member);
   store.invoices.push(invoice);
 
+  // Automatically queue/send WhatsApp Payment Confirmation Receipt to member
+  if (payment) {
+    queueAutoPaymentReceipt({
+      store,
+      gym,
+      member,
+      payment,
+      stillDuePaise,
+    });
+  }
+
   return { member, invoice, payment };
+}
+
+function queueAutoPaymentReceipt(params: {
+  store: StoreState;
+  gym: Gym;
+  member: Member;
+  payment: Payment;
+  stillDuePaise: number;
+}) {
+  const { store, gym, member, payment, stillDuePaise } = params;
+  const dueNote =
+    stillDuePaise > 0
+      ? `\nPending Baaki: *${formatINR(stillDuePaise)}*${
+          member.promisedDueDate ? ` (Due: ${member.promisedDueDate})` : ""
+        }`
+      : `\nBalance Due: *₹0 (Fully Paid ✅)*`;
+
+  const body = [
+    `✅ *Payment Confirmed — ${gym.name}*`,
+    ``,
+    `Namaste *${member.fullName}*,`,
+    `Humne aapka payment receive kar liya hai:`,
+    `• Amount Paid: *${formatINR(payment.amountPaise)}*`,
+    `• Mode: *${payment.method}*${
+      payment.utrNumber ? ` (UTR: ${payment.utrNumber})` : ""
+    }`,
+    `• Receipt No: *${payment.receiptNumber}*`,
+    member.planEndDate ? `• Plan Valid Till: *${member.planEndDate}*` : "",
+    dueNote,
+    ``,
+    `Portal par update ho chuka hai. Thank you! 💪`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  store.whatsappMessages.push({
+    id: crypto.randomUUID(),
+    gymId: gym.id,
+    memberId: member.id,
+    phone: member.phone,
+    recipientRole: "MEMBER",
+    recipientName: member.fullName,
+    direction: "OUTBOUND",
+    messageType: "TEXT",
+    body,
+    deliveryMode: store.whatsappMode,
+    deliveryStatus: store.whatsappMode === "LIVE" ? "SENT" : "SIMULATED",
+    reminderStage: "PAYMENT_RECEIPT",
+    payloadJson: {
+      messaging_product: "whatsapp",
+      to: member.phone.replace(/[^\d]/g, ""),
+      type: "text",
+      text: { body },
+    },
+    createdAt: new Date().toISOString(),
+  });
 }
 
 /**
@@ -787,6 +854,17 @@ export function renewMemberPlan(params: {
   member.promisedDueDate = stillDuePaise > 0 ? params.promisedDueDate ?? null : null;
 
   store.invoices.push(invoice);
+
+  if (payment) {
+    queueAutoPaymentReceipt({
+      store,
+      gym,
+      member,
+      payment,
+      stillDuePaise,
+    });
+  }
+
   return { member, invoice, payment };
 }
 
@@ -945,6 +1023,16 @@ export function collectMemberDuePayment(params: {
   openInvoice.status = openInvoice.stillDuePaise === 0 ? "PAID" : "PARTIAL";
 
   store.payments.push(payment);
+
+  // Automatically notify member on WhatsApp that payment is received & portal updated
+  queueAutoPaymentReceipt({
+    store,
+    gym,
+    member,
+    payment,
+    stillDuePaise: openInvoice.stillDuePaise,
+  });
+
   return payment;
 }
 
@@ -1378,6 +1466,44 @@ export async function handleIncomingWhatsAppMessage(params: {
     deliveryStatus: dispatch.status,
     reminderStage: "LEAD_AUTOREPLY",
     payloadJson: dispatch.payload,
+    createdAt: new Date().toISOString(),
+  });
+
+  // Also send a private notification to the Owner's Personal Note (NOT in customer chat!)
+  const directChatLink = buildManualWhatsAppLink(
+    normalizedFrom,
+    `Namaste ${member.fullName}, ${gym.ownerName} here from ${gym.name}!`
+  );
+  const ownerAlertBody = [
+    `🔔 *New Lead Alert (Personal Note)*`,
+    `• Name: *${member.fullName}*`,
+    `• Phone: ${normalizedFrom}`,
+    `• Asked: "${params.text.slice(0, 120)}"`,
+    `• Status: Bot auto-replied with plans + PhonePe QR ✅`,
+    ``,
+    `Direct reply link: ${directChatLink}`,
+  ].join("\n");
+
+  store.whatsappMessages.push({
+    id: crypto.randomUUID(),
+    gymId: gym.id,
+    memberId: null,
+    phone: gym.ownerPhone,
+    recipientRole: "OWNER",
+    recipientName: `${gym.ownerName} (You)`,
+    direction: "OUTBOUND",
+    messageType: "TEXT",
+    body: ownerAlertBody,
+    mediaUrl: null,
+    deliveryMode: dispatch.deliveryMode,
+    deliveryStatus: dispatch.status,
+    reminderStage: "OWNER_LEAD_ALERT",
+    payloadJson: {
+      messaging_product: "whatsapp",
+      to: gym.ownerPhone.replace(/[^\d]/g, ""),
+      type: "text",
+      text: { body: ownerAlertBody },
+    },
     createdAt: new Date().toISOString(),
   });
 

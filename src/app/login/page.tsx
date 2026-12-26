@@ -22,6 +22,7 @@ import {
 export default function LoginPage() {
   const router = useRouter();
   const supabaseReady = isSupabaseConfigured();
+  const [roleTab, setRoleTab] = useState<"ADMIN" | "WORKER">("ADMIN");
   const [mode, setMode] = useState<"PASSWORD" | "MAGIC_LINK">("PASSWORD");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -86,14 +87,38 @@ export default function LoginPage() {
       </div>
 
       <Card className="border-white/10">
-        <CardHeader className="pb-2">
+        <CardHeader className="space-y-2 pb-2">
           <div className="grid grid-cols-2 gap-1 rounded-xl bg-zinc-950 p-1">
             <button
               type="button"
-              onClick={() => setMode("PASSWORD")}
+              onClick={() => setRoleTab("ADMIN")}
               className={`rounded-lg py-1.5 text-xs font-semibold transition ${
-                mode === "PASSWORD"
+                roleTab === "ADMIN"
                   ? "bg-orange-500 text-white"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              Admin / Owner Login
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoleTab("WORKER")}
+              className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                roleTab === "WORKER"
+                  ? "bg-sky-600 text-white"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              Worker / Staff Login
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-zinc-900/80 p-1">
+            <button
+              type="button"
+              onClick={() => setMode("PASSWORD")}
+              className={`rounded-lg py-1 text-[11px] font-semibold transition ${
+                mode === "PASSWORD"
+                  ? "bg-zinc-700 text-white"
                   : "text-zinc-400 hover:text-white"
               }`}
             >
@@ -102,9 +127,9 @@ export default function LoginPage() {
             <button
               type="button"
               onClick={() => setMode("MAGIC_LINK")}
-              className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+              className={`rounded-lg py-1 text-[11px] font-semibold transition ${
                 mode === "MAGIC_LINK"
-                  ? "bg-orange-500 text-white"
+                  ? "bg-zinc-700 text-white"
                   : "text-zinc-400 hover:text-white"
               }`}
             >
@@ -164,11 +189,16 @@ export default function LoginPage() {
             </Button>
           </form>
 
-          <div className="border-t border-white/10 pt-3">
-            <Link href="/demo-gym" className="block">
+          <div className="space-y-2 border-t border-white/10 pt-3">
+            <Link
+              href={roleTab === "ADMIN" ? "/demo-gym" : "/g/iron-pulse-fitness/checkin"}
+              className="block"
+            >
               <Button variant="secondary" className="w-full gap-1.5">
                 <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                Open Live Sales Pitch Demo (/demo-gym)
+                {roleTab === "ADMIN"
+                  ? "Enter Admin Demo Cockpit (/demo-gym)"
+                  : "Enter Worker QR & Desk Kiosk"}
               </Button>
             </Link>
           </div>

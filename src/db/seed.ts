@@ -449,7 +449,33 @@ export function generateRealisticIndianDemoBundle(
     }
   });
 
-  // Sample WhatsApp bot thread for hot lead with PhonePe QR media attachment
+  // Seed Owner Personal Note (You) + Sample Lead Bot thread with PhonePe QR
+  whatsappMessages.push({
+    id: crypto.randomUUID(),
+    gymId: gym.id,
+    memberId: null,
+    phone: gym.ownerPhone,
+    recipientRole: "OWNER",
+    recipientName: `${gym.ownerName} (You)`,
+    direction: "OUTBOUND",
+    messageType: "TEXT",
+    body: [
+      `🌅 *9:00 AM Morning Briefing — ${gym.name}* (${today})`,
+      `_(Owner Personal Note — You only)_`,
+      ``,
+      `✅ *Active Members:* ${members.filter((m) => m.status === "ACTIVE" || m.status === "EXPIRING_SOON").length}`,
+      `⏳ *Expiring Soon (≤3 days):* ${members.filter((m) => m.status === "EXPIRING_SOON").length}`,
+      `🧾 *Pending Baaki:* ₹${(members.reduce((s, m) => s + m.stillDuePaise, 0) / 100).toLocaleString("en-IN")}`,
+      `🔥 *Hot Leads:* ${members.filter((m) => m.status === "LEAD").length}`,
+    ].join("\n"),
+    mediaUrl: null,
+    deliveryMode: "SANDBOX",
+    deliveryStatus: "SIMULATED",
+    reminderStage: "MORNING_PERSONAL_NOTE",
+    isDemoRecord: true,
+    createdAt: new Date(now.getTime() - 60 * 60_000).toISOString(),
+  });
+
   const hotLead = members.find((m) => m.status === "LEAD");
   if (hotLead) {
     whatsappMessages.push(

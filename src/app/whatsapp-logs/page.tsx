@@ -279,7 +279,7 @@ export default function WhatsAppLogsPage() {
               {tab === "ALL"
                 ? `All (${logs.length})`
                 : tab === "OWNER"
-                  ? `Owner (${ownerCount})`
+                  ? `You / Personal Notes (${ownerCount})`
                   : tab === "MEMBER"
                     ? `Members (${memberCount})`
                     : `Leads (${leadCount})`}
