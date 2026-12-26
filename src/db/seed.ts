@@ -124,6 +124,20 @@ export function generateRealisticIndianDemoBundle(
     emergencyName?: string;
     emergencyPhone?: string;
   }> = [
+    // Real test member requested by owner for direct WhatsApp testing
+    {
+      name: "Garg",
+      phone: "+919680689981",
+      pin: "9981",
+      status: "EXPIRING_SOON",
+      plan: quarterly, // ₹3,000 Quarterly, ₹1,800 paid -> ₹1,200 Baaki due
+      startOffsetDays: -87,
+      endOffsetDays: 3, // T-3 expiring (triggers 3-day ultimatum!)
+      paidPaise: 180_000,
+      method: "UPI_MANUAL",
+      utr: "968068998100",
+      promisedOffsetDays: 3,
+    },
     // 4 Active Members (Paid in full, regular check-ins)
     {
       name: "Aarav Sharma",

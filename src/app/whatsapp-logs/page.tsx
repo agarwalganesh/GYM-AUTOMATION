@@ -220,7 +220,7 @@ export default function WhatsAppLogsPage() {
                 <Shield className="h-3.5 w-3.5" /> Owner Hisaab Target
               </div>
               <div className="mt-1 font-mono text-sm font-bold text-white">
-                {gym?.ownerPhone ?? "+919826000001"}
+                {gym?.ownerPhone ?? "+916375476136"}
               </div>
               <button
                 onClick={sendDailyHisaabNow}

@@ -28,7 +28,7 @@ def seed_dummy_gym(db: Session, force_reset: bool = False) -> Gym:
       - 3 Members with Pending Dues (Baaki)
       - 2 Hot Leads (WhatsApp inquiry)
     """
-    owner_phone_raw = os.getenv("OWNER_WHATSAPP_NUMBER", "919826000001")
+    owner_phone_raw = os.getenv("OWNER_WHATSAPP_NUMBER", "916375476136")
     owner_phone = normalize_indian_phone(owner_phone_raw)
 
     existing = db.query(Gym).filter(Gym.slug == DEMO_GYM_SLUG).first()

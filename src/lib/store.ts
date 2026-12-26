@@ -76,12 +76,12 @@ function initStore(): StoreState {
   }
 
   const demoGymId = "11111111-1111-4111-8111-111111111111";
-  const envOwnerPhone = process.env.OWNER_WHATSAPP_NUMBER ?? "919826000001";
-  let ownerPhone = "+919826000001";
+  const envOwnerPhone = process.env.OWNER_WHATSAPP_NUMBER ?? "916375476136";
+  let ownerPhone = "+916375476136";
   try {
     ownerPhone = normalizeIndianPhone(envOwnerPhone);
   } catch {
-    ownerPhone = "+919826000001";
+    ownerPhone = "+916375476136";
   }
 
   const demoGym: Gym = {
