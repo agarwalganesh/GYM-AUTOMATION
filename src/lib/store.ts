@@ -1174,6 +1174,8 @@ export async function generateMemberPaymentLink(params: {
     customerPhone: member.phone,
     description: `${gym.name} - ${invoice.invoiceNumber}`,
     referenceId: invoice.id,
+    gymId: gym.id,
+    memberId: member.id,
   });
 
   invoice.razorpayPaymentLinkId = link.id;
@@ -1652,6 +1654,56 @@ export async function sendMemberQrReminder(params: {
 
   store.whatsappMessages.push(waMsg);
   return { ok: true, skipped: false, message: waMsg };
+}
+
+export async function sendCustomWhatsAppMessage(params: {
+  slug: string;
+  recipientRole: "OWNER" | "MEMBER" | "LEAD";
+  toPhone: string;
+  recipientName: string;
+  body: string;
+  attachQr?: boolean;
+}): Promise<{ ok: boolean; message: WhatsAppMessage }> {
+  const store = getStore();
+  const gym = getGymBySlug(params.slug);
+  if (!gym) throw new Error("Gym not found");
+
+  const normalizedPhone = normalizeIndianPhone(params.toPhone);
+  const mediaUrl = params.attachQr ? "/assets/phonepe-qr.jpg" : null;
+
+  const dispatch = await dispatchWhatsAppMessage({
+    toPhone: normalizedPhone,
+    body: params.body,
+    useTemplate: false,
+    gymCredits: gym.waApiCredits,
+    mediaUrl,
+    mode: store.whatsappMode,
+  });
+
+  const waMsg: WhatsAppMessage = {
+    id: crypto.randomUUID(),
+    gymId: gym.id,
+    phone: normalizedPhone,
+    recipientRole: params.recipientRole,
+    recipientName: params.recipientName,
+    direction: "OUTBOUND",
+    messageType: attachQrType(Boolean(mediaUrl)),
+    body: params.body,
+    mediaUrl,
+    deliveryMode: dispatch.deliveryMode,
+    deliveryStatus: dispatch.status,
+    reminderStage:
+      params.recipientRole === "OWNER" ? "OWNER_CHAT" : "MANUAL_CHAT",
+    payloadJson: dispatch.payload,
+    createdAt: new Date().toISOString(),
+  };
+
+  store.whatsappMessages.push(waMsg);
+  return { ok: true, message: waMsg };
+}
+
+function attachQrType(hasQr: boolean): WhatsAppMessage["messageType"] {
+  return hasQr ? "IMAGE" : "TEXT";
 }
 
 export function getWhatsAppOutbox(slug: string) {

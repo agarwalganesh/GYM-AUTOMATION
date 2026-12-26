@@ -1,5 +1,4 @@
 import crypto from "crypto";
-import Razorpay from "razorpay";
 
 export function verifyRazorpaySignature(params: {
   rawBody: string;
@@ -18,19 +17,31 @@ export function verifyRazorpaySignature(params: {
   return crypto.timingSafeEqual(expectedBuf, sigBuf);
 }
 
+/**
+ * Uses the official Razorpay REST API (`POST https://api.razorpay.com/v1/payment_links`)
+ * whenever real RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET are configured.
+ * Falls back cleanly to a sandbox `plink_demo_...` URL for /demo-gym pitching.
+ */
 export async function createRazorpayPaymentLink(params: {
   amountPaise: number;
   customerName: string;
   customerPhone: string;
   description: string;
   referenceId: string;
+  gymId?: string;
+  memberId?: string;
   callbackUrl?: string;
 }): Promise<{ id: string; shortUrl: string; simulated: boolean }> {
   const keyId = process.env.RAZORPAY_KEY_ID;
   const keySecret = process.env.RAZORPAY_KEY_SECRET;
 
-  if (!keyId || !keySecret || keyId.includes("xxxxx")) {
-    // Clean sandbox/demo fallback when Razorpay keys are not yet configured
+  const isMissingOrPlaceholder =
+    !keyId ||
+    !keySecret ||
+    keyId.includes("xxxxx") ||
+    keySecret.includes("xxxxx");
+
+  if (isMissingOrPlaceholder) {
     const simulatedId = `plink_demo_${params.referenceId.slice(0, 12)}`;
     return {
       id: simulatedId,
@@ -39,27 +50,47 @@ export async function createRazorpayPaymentLink(params: {
     };
   }
 
-  const client = new Razorpay({ key_id: keyId, key_secret: keySecret });
-  const link = await client.paymentLink.create({
-    amount: params.amountPaise,
-    currency: "INR",
-    accept_partial: true,
-    first_min_partial_amount: Math.min(50000, params.amountPaise),
-    description: params.description.slice(0, 120),
-    reference_id: params.referenceId,
-    customer: {
-      name: params.customerName,
-      contact: params.customerPhone,
+  const authHeader =
+    "Basic " + Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+
+  const res = await fetch("https://api.razorpay.com/v1/payment_links", {
+    method: "POST",
+    headers: {
+      Authorization: authHeader,
+      "Content-Type": "application/json",
     },
-    notify: { sms: false, email: false },
-    reminder_enable: false,
-    callback_url: params.callbackUrl,
-    callback_method: params.callbackUrl ? "get" : undefined,
+    body: JSON.stringify({
+      amount: Math.round(params.amountPaise),
+      currency: "INR",
+      accept_partial: true,
+      first_min_partial_amount: Math.min(50_000, Math.round(params.amountPaise)),
+      description: params.description.slice(0, 120),
+      reference_id: params.memberId ?? params.referenceId,
+      customer: {
+        name: params.customerName,
+        contact: params.customerPhone,
+      },
+      notify: { sms: false, email: false },
+      reminder_enable: false,
+      notes: {
+        gym_id: params.gymId ?? "",
+        member_id: params.memberId ?? "",
+        invoice_ref: params.referenceId,
+      },
+      callback_url: params.callbackUrl,
+      callback_method: params.callbackUrl ? "get" : undefined,
+    }),
   });
 
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Razorpay API error (${res.status}): ${errText}`);
+  }
+
+  const json = (await res.json()) as { id: string; short_url: string };
   return {
-    id: link.id,
-    shortUrl: link.short_url,
+    id: json.id,
+    shortUrl: json.short_url,
     simulated: false,
   };
 }
