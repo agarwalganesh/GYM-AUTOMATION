@@ -1427,6 +1427,54 @@ export async function handleIncomingWhatsAppMessage(params: {
     createdAt: new Date().toISOString(),
   });
 
+  const now = new Date();
+  const botPaused =
+    member.botPausedUntil && new Date(member.botPausedUntil).getTime() > now.getTime();
+
+  // If human takeover is active (24h pause) OR existing lead asks a custom follow-up question:
+  if (botPaused || (!leadCreated && !matchesLeadInquiryKeyword(params.text))) {
+    member.needsHumanReply = true;
+    member.botPausedUntil = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+
+    const directChatLink = buildManualWhatsAppLink(
+      normalizedFrom,
+      `Namaste ${member.fullName}, ${gym.ownerName} here from ${gym.name}!`
+    );
+    const handoffAlert = [
+      `🙋 *NEEDS HUMAN REPLY — ${member.fullName}*`,
+      `• Phone: ${normalizedFrom}`,
+      `• Custom Message: "${params.text.slice(0, 140)}"`,
+      `• Bot paused for 24h on this chat so you can talk directly.`,
+      ``,
+      `Chat directly on WhatsApp: ${directChatLink}`,
+    ].join("\n");
+
+    store.whatsappMessages.push({
+      id: crypto.randomUUID(),
+      gymId: gym.id,
+      memberId: null,
+      phone: gym.ownerPhone,
+      recipientRole: "OWNER",
+      recipientName: `${gym.ownerName} (You)`,
+      direction: "OUTBOUND",
+      messageType: "TEXT",
+      body: handoffAlert,
+      mediaUrl: null,
+      deliveryMode: store.whatsappMode,
+      deliveryStatus: store.whatsappMode === "LIVE" ? "SENT" : "SIMULATED",
+      reminderStage: "NEEDS_HUMAN_REPLY",
+      payloadJson: {
+        messaging_product: "whatsapp",
+        to: gym.ownerPhone.replace(/[^\d]/g, ""),
+        type: "text",
+        text: { body: handoffAlert },
+      },
+      createdAt: now.toISOString(),
+    });
+
+    return { duplicate: false, leadCreated, autoReplied: false };
+  }
+
   if (!matchesLeadInquiryKeyword(params.text)) {
     return { duplicate: false, leadCreated, autoReplied: false };
   }
@@ -1844,4 +1892,68 @@ export function getWhatsAppOutbox(slug: string) {
     whatsappMode: store.whatsappMode,
     logs,
   };
+}
+
+export async function sendMorningBriefingNote(slug: string) {
+  const store = getStore();
+  const gym = getGymBySlug(slug);
+  if (!gym) throw new Error("Gym not found");
+
+  const todayLocal = getLocalDateString(new Date(), gym.timezone);
+  const members = getGymMembers(gym.id);
+  const activeCount = members.filter(
+    (m) => m.status === "ACTIVE" || m.status === "EXPIRING_SOON"
+  ).length;
+  const expiringSoon = members.filter((m) => {
+    if ((m.status !== "ACTIVE" && m.status !== "EXPIRING_SOON") || !m.planEndDate) {
+      return false;
+    }
+    const d = diffDays(todayLocal, m.planEndDate);
+    return d >= 0 && d <= 3;
+  });
+  const baakiMembers = members.filter((m) => m.stillDuePaise > 0);
+  const totalBaakiPaise = baakiMembers.reduce((s, m) => s + m.stillDuePaise, 0);
+
+  const body = [
+    `🌅 *9:00 AM Morning Briefing — ${gym.name}* (${todayLocal})`,
+    `_(Owner Personal Note — You only)_`,
+    ``,
+    `✅ *Active Members:* ${activeCount}`,
+    `⏳ *Expiring Soon (≤3 days):* ${expiringSoon.length}${
+      expiringSoon.length > 0
+        ? ` (${expiringSoon.map((m) => m.fullName).join(", ")})`
+        : ""
+    }`,
+    `🧾 *Pending Baaki:* ${formatINR(totalBaakiPaise)} (${baakiMembers.length} members)`,
+    `🔥 *Needs Human Reply:* ${members.filter((m) => m.needsHumanReply).length}`,
+  ].join("\n");
+
+  const dispatch = await dispatchWhatsAppMessage({
+    toPhone: gym.ownerPhone,
+    body,
+    useTemplate: false,
+    gymCredits: gym.waApiCredits,
+    mode: store.whatsappMode,
+  });
+
+  const waMsg: WhatsAppMessage = {
+    id: crypto.randomUUID(),
+    gymId: gym.id,
+    memberId: null,
+    phone: gym.ownerPhone,
+    recipientRole: "OWNER",
+    recipientName: `${gym.ownerName} (You)`,
+    direction: "OUTBOUND",
+    messageType: "TEXT",
+    body,
+    mediaUrl: null,
+    deliveryMode: dispatch.deliveryMode,
+    deliveryStatus: dispatch.status,
+    reminderStage: "MORNING_PERSONAL_NOTE",
+    payloadJson: dispatch.payload,
+    createdAt: new Date().toISOString(),
+  };
+
+  store.whatsappMessages.push(waMsg);
+  return { ok: true, message: waMsg };
 }

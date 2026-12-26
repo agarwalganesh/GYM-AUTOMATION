@@ -74,6 +74,8 @@ export interface Member {
   leadNotes?: string | null;
   promisedDueDate?: string | null;
   lastReminderDate?: string | null;
+  needsHumanReply?: boolean;
+  botPausedUntil?: string | null;
   stillDuePaise: number;
   isDemoRecord: boolean;
   createdAt: string;

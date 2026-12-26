@@ -4,6 +4,7 @@ import {
   getWhatsAppOutbox,
   sendCustomWhatsAppMessage,
   sendMemberQrReminder,
+  sendMorningBriefingNote,
   setWhatsAppMode,
 } from "@/lib/store";
 
@@ -20,6 +21,9 @@ const actionSchema = z.discriminatedUnion("action", [
     recipientName: z.string().min(1).max(120),
     body: z.string().min(1).max(2000),
     attachQr: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal("TEST_MORNING_BRIEFING"),
   }),
   z.object({
     action: z.literal("SET_MODE"),
@@ -57,6 +61,11 @@ export async function POST(
     if (parsed.data.action === "SET_MODE") {
       const mode = setWhatsAppMode(parsed.data.mode);
       return NextResponse.json({ ok: true, whatsappMode: mode });
+    }
+
+    if (parsed.data.action === "TEST_MORNING_BRIEFING") {
+      const result = await sendMorningBriefingNote(slug);
+      return NextResponse.json(result);
     }
 
     if (parsed.data.action === "SEND_CUSTOM") {

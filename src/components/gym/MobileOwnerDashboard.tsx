@@ -160,6 +160,22 @@ export function MobileOwnerDashboard({
     }
   }
 
+  async function handleSendMorningBriefing() {
+    const res = await fetch(`/api/gyms/${slug}/whatsapp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "TEST_MORNING_BRIEFING" }),
+    });
+    const json = (await res.json()) as { message?: { body?: string } };
+    if (res.ok && json.message?.body) {
+      setLiveToast(
+        `Routed exclusively to Owner Personal Note (${data.gym.ownerPhone}):\n\n${json.message.body}`
+      );
+      setOutboxOpen(true);
+      onRefresh();
+    }
+  }
+
   async function handleSendOwnerHisaab() {
     const res = await fetch(`/api/cron/daily-summary?force=true`, {
       method: "POST",
@@ -538,6 +554,66 @@ export function MobileOwnerDashboard({
                 );
               })}
             </div>
+          </CardContent>
+        </Card>
+
+        {/* How This Works — Zero-Work Automation Explainer Card */}
+        <Card className="border-white/10 bg-zinc-900/60">
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center justify-between text-sm">
+              <span className="flex items-center gap-1.5">
+                <Sparkles className="h-4 w-4 text-orange-400" />
+                How This Works (Zero Manual Work)
+              </span>
+              <Badge variant="success">AUTO PILOT</Badge>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-xl border border-white/[0.06] bg-zinc-950/60 p-2.5">
+                <div className="font-semibold text-white">1. Payment → Auto Receipt</div>
+                <div className="text-[11px] text-zinc-400">
+                  UPI UTR/Razorpay updates portal &amp; sends WhatsApp receipt.
+                </div>
+              </div>
+              <div className="rounded-xl border border-white/[0.06] bg-zinc-950/60 p-2.5">
+                <div className="font-semibold text-white">2. 3-Day Ultimatum</div>
+                <div className="text-[11px] text-zinc-400">
+                  Auto WhatsApp QR reminder 3 days before expiry/Baaki.
+                </div>
+              </div>
+              <div className="rounded-xl border border-white/[0.06] bg-zinc-950/60 p-2.5">
+                <div className="font-semibold text-white">3. Lead + Human Handoff</div>
+                <div className="text-[11px] text-zinc-400">
+                  XYZ gets rate card; Owner gets Personal Note alert &amp; 24h pause.
+                </div>
+              </div>
+              <div className="rounded-xl border border-white/[0.06] bg-zinc-950/60 p-2.5">
+                <div className="font-semibold text-white">4. 9 AM &amp; 9 PM Note</div>
+                <div className="text-[11px] text-zinc-400">
+                  Owner-only Personal Note — never in customer chats.
+                </div>
+              </div>
+            </div>
+
+            {viewRole === "GYM_OWNER" && (
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={handleSendMorningBriefing}
+                >
+                  <Clock className="h-3.5 w-3.5 text-sky-400" /> Test Send 9 AM Report
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={handleSendOwnerHisaab}
+                >
+                  <Send className="h-3.5 w-3.5 text-amber-400" /> Test Send 9 PM Hisaab
+                </Button>
+              </div>
+            )}
           </CardContent>
         </Card>
 
